@@ -1,6 +1,7 @@
 // 27B tensor-core attention: fp8 prefill attention, 8 warps. Lines 570-1228 of attn_prefill.cu before the q27 split.
 // Holds: attn_pf8_kernel (Q prep, tile widening, phase A / softmax / phase B, output).
 // Piece of attn_prefill.cu, included there inside the anonymous namespace; not a standalone file.
+#include "sm75_compat.cuh"
 // ---------------------------------------------------------------- fp8 prefill attention, 8 warps
 // attn_pf8_kernel (default for fp8 prefill; QE_PATTN_V2=0 -> attn_tc_kernel). Block = 128 query rows of
 // one q head (8 warps x 16 rows), one block per SM, 64-key tiles, 96 KB of shared memory:
@@ -33,9 +34,7 @@ template <bool QK8, int BK> constexpr int p8_sk() { return p8_v8<QK8, BK>() + BK
 template <bool QK8, int BK> constexpr size_t p8_smem() { return (size_t)(p8_sk<QK8, BK>() + (QK8 ? BK / 2 : 0)) * 16; }
 constexpr int kP8K16 = 0;
 __device__ __forceinline__ void imma(uint32_t c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
-                 : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
-                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_s8_s8_m16n8k32(c, a, b0, b1);
 }
 // fp16 x -> int8 round(x * inv) in the low byte of each half (x * inv + 1536 rounds to an integer:
 // fp16's ulp in [1024, 2048) is 1, and |x * inv| <= 127)
@@ -53,8 +52,7 @@ __device__ __forceinline__ void f8x4_to_f16(uint32_t q, uint32_t& e, uint32_t& o
 // cp.async with a memory clobber: the widening reads the fp8 stage with plain loads that must not
 // sink below the copy of the next tile into the same stage (no barrier in between)
 __device__ __forceinline__ void cp_async16m(void* smem, const void* gmem, bool pred) {
-    const unsigned sa = __cvta_generic_to_shared(smem);
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::"r"(sa), "l"(gmem), "r"(pred ? 16 : 0) : "memory");
+    qe_cp_async(smem, gmem, 16, pred);
 }
 __device__ __forceinline__ void ldsm_x4a(uint32_t r[4], unsigned a) {
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"

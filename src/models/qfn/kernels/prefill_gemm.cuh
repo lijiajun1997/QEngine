@@ -1,6 +1,7 @@
 // Flash-Next / Qwen4 kernels: many-row GEMV / GEMM of prefill chunks. Lines 5392-5587 of flash_kernels.cuh before the R4 split.
 // Holds: k_rows_gemv, k_rows_gemm; also k_qsa_comb (QSA partial combine, kept here by the include order).
 // A piece of kernels.cuh, included there inside namespace flash after kernels/attention_qsa_dec.cuh; not a standalone header.
+#include "common/kernels/sm75_compat.cuh"
 // Many-row GEMV for prefill chunks: y[t][n] = sum_k x[t][k] W[n][k] over m rows in one launch, grid (N / 16 tiles,
 // ceil(m / 32) row groups), 4 warps split K; W8 (int8 g128, fp16 mma on exact int8 values, x widened bf16 -> fp16)
 // or W16 (bf16 mma). The decode GEMVs cover <= 32 rows with N / 16 blocks; here the row groups fill the GPU.
@@ -9,10 +10,7 @@ __device__ __forceinline__ uint32_t bf2_to_h2(uint32_t v) {
     const __half2 h = __floats2half2_rn(f.x, f.y);
     return *reinterpret_cast<const uint32_t*>(&h);
 }
-__device__ __forceinline__ void mma_bf(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
-                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3]) : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-}
+__device__ __forceinline__ void mma_bf(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) { qe_mma_bf16_f32(c, a, b0, b1); }
 template <bool W8M, int NT = 4, int NW = 4>
 __global__ void __launch_bounds__(NW * 32) k_rows_gemv(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K,
                                                    const bf16* __restrict__ x, int ldx, float* __restrict__ y, int ldy, int m) { QE_IDLE_PROBE_SITE;
@@ -109,10 +107,9 @@ __global__ void __launch_bounds__(128) k_rows_gemm(const uint4* __restrict__ wq,
             const int r = i >> 4, c = i & 15, t = t0 + r;
             const bool ok = t < m;
             const unsigned sa = (unsigned)__cvta_generic_to_shared(&xs[buf][r][c * 8]);
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::"r"(sa),
-                         "l"(x + (size_t)(ok ? t : t0) * ldx + ck * 128 + c * 8), "r"(ok ? 16 : 0));
+            qe_cp_async_u((unsigned)(sa), (x + (size_t)(ok ? t : t0) * ldx + ck * 128 + c * 8), 16, (ok ? 16 : 0));
         }
-        asm volatile("cp.async.commit_group;");
+        qe_cp_async_commit();
     };
     float acc[NTT][4];
 #pragma unroll
@@ -129,8 +126,8 @@ __global__ void __launch_bounds__(128) k_rows_gemm(const uint4* __restrict__ wq,
 #pragma unroll
             for (int i = 0; i < 8; i++) w[i] = __ldg(wq + ((size_t)T * (K >> 4) + ck * 8 + i) * 32 + lane);
         }
-        if (ck + 1 < nchunk) { stage(ck + 1, buf ^ 1); asm volatile("cp.async.wait_group 1;"); }
-        else asm volatile("cp.async.wait_group 0;");
+        if (ck + 1 < nchunk) { stage(ck + 1, buf ^ 1); qe_cp_async_wait<1>(); }
+        else qe_cp_async_wait<0>();
         __syncthreads();
         float c[NTT][4];
 #pragma unroll
@@ -196,4 +193,3 @@ __global__ void k_qsa_comb(const float* __restrict__ all, int ngpu, int m, const
     const float gate = proj[(size_t)t * ld + NQ * HD + hl * HD + d];
     out[(size_t)t * ldo + hl * HD + d] = __float2bfloat16(v * sigm(gate));
 }
-

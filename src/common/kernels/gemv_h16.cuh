@@ -14,6 +14,7 @@
 // is added to fp32 accumulators scaled by (group scale * 16); the K slices (pick_warps, shape-only)
 // are reduced in a fixed order exactly as in the bf16/fp32 kernels.
 #include <cuda_fp16.h>
+#include "sm75_compat.cuh"
 
 #include "../common.h"
 
@@ -37,13 +38,7 @@ __device__ __forceinline__ void store_xh4(__half* row, int k, float a, float b, 
     *reinterpret_cast<__half2*>(row + p + 16) = __halves2half2(to_xh(c), to_xh(d));
 }
 
-__device__ __forceinline__ void xh_mma(uint32_t c[2], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, "
-        "{%0,%1};"
-        : "+r"(c[0]), "+r"(c[1])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-}
+__device__ __forceinline__ void xh_mma(uint32_t c[2], const uint32_t a[4], uint32_t b0, uint32_t b1) { qe_mma_f16_f16(c, a, b0, b1); }
 // packed nibbles u = w + 8 -> four fp16x2 A-fragment registers holding the exact integers w
 __device__ __forceinline__ void xh_dequant(uint32_t q, uint32_t a[4]) {
     const __half2 bias = __halves2half2(__float2half(1032.f), __float2half(1032.f));

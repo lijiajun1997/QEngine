@@ -14,6 +14,7 @@
 // are added in order w = 0..nw-1 at the end. Weights are dequantized exactly as in the GEMV.
 #include "../env.h"
 #include "gemv.cuh"
+#include "sm75_compat.cuh"
 #include "gemv_h16.cuh"
 
 namespace {
@@ -27,11 +28,7 @@ __device__ __forceinline__ uint4 ldg_stream(const uint4* p) {
 }
 
 __device__ __forceinline__ void mma_bf16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_bf16_f32(c, a, b0, b1);
 }
 
 __device__ __forceinline__ void dequant_w4(uint32_t q, uint32_t a[4]) {
@@ -48,11 +45,15 @@ __device__ __forceinline__ void dequant_w4(uint32_t q, uint32_t a[4]) {
 __device__ __forceinline__ float silu_f(float x) { return x / (1.f + __expf(-x)); }
 
 __device__ __forceinline__ void cp_async16(unsigned smem, const void* gmem) {
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(smem), "l"(gmem));
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+    qe_cp_async(reinterpret_cast<void*>(smem), gmem, 16);
+#else
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" :: "r"(smem), "l"(gmem));
+#endif
 }
-__device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;"); }
+__device__ __forceinline__ void cp_async_commit() { qe_cp_async_commit(); }
 template <int N>
-__device__ __forceinline__ void cp_async_wait() { asm volatile("cp.async.wait_group %0;" ::"n"(N)); }
+__device__ __forceinline__ void cp_async_wait() { qe_cp_async_wait<N>(); }
 
 __device__ __forceinline__ void ldmatrix_x4(uint32_t r[4], unsigned s) {
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
@@ -550,6 +551,8 @@ void skinny_init() {
     CUDA_CHECK(cudaGetDevice(&dev));
     if (done[dev]) return;
     done[dev] = true;
+    // The large shared-memory pipeline is tuned for SM80+; SM75 uses the ordinary W4 GEMV fallback.
+    if (!qe_current_device_supports_mbarrier()) return;
     set_attr<1, 3>(); set_attr<1, 4>(); set_attr<1, 6>();
     set_attr<2, 3>(); set_attr<2, 4>(); set_attr<2, 6>();
     set_attr<3, 3>(); set_attr<3, 4>(); set_attr<3, 6>();
@@ -566,7 +569,7 @@ bool skinny_use(int n, int m) {
     static const int on = skinny_env("QE_SKINNY", 1);
     static const int min_m = skinny_env("QE_SKINNY_MIN_M", 17);
     static const int min_tiles = skinny_env("QE_SKINNY_MIN_TILES", 512);
-    return on && m >= min_m && n / 16 >= min_tiles;
+    return qe_current_device_supports_mbarrier() && on && m >= min_m && n / 16 >= min_tiles;
 }
 
 bool skinny_w4(const W4& w, const bf16* x, int ldx, float* y, int ldy, int m, cudaStream_t st) {

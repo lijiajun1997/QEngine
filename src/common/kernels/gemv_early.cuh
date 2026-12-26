@@ -1,3 +1,4 @@
+#include "sm75_compat.cuh"
 // Shared GEMV kernels (27B, Flash-Next / Qwen4): early-launch GEMV experiment. Lines 1421-1595 of gemv.cu before the shared-kernels split.
 // Holds: gemv_w4h_early kernel, flag_kernel; the anonymous namespace closes here; gemv_w4h_early, flag_set_after.
 // Piece of gemv.cu, included there inside the anonymous namespace (it closes it); not a standalone file.
@@ -45,10 +46,14 @@ __global__ void __launch_bounds__(256, 4) gemv_w4h_early_kernel(const uint4* __r
     for (int j = 0; j < S; j++)
         if (gb + D + j < ge) {
             const uint4* src = qp + (size_t)(2 * (gb + D + j)) * 32;
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"((unsigned)__cvta_generic_to_shared(stw + j * 64 + lane)), "l"(src));
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"((unsigned)__cvta_generic_to_shared(stw + j * 64 + 32 + lane)), "l"(src + 32));
+            qe_cp_async_u(
+                (unsigned)__cvta_generic_to_shared(stw + j * 64 + lane),
+                src, 16, 16);
+            qe_cp_async_u(
+                (unsigned)__cvta_generic_to_shared(stw + j * 64 + 32 + lane),
+                src + 32, 16, 16);
         }
-    asm volatile("cp.async.commit_group;");
+    qe_cp_async_commit();
     if (fused && r < arf::items(far)) arf::ll16_chunk(far);  // this block also reduces 32 words of a row
     if (flag) {
         if (threadIdx.x == 0) {
@@ -74,7 +79,7 @@ __global__ void __launch_bounds__(256, 4) gemv_w4h_early_kernel(const uint4* __r
         }
         __syncthreads();
     }
-    asm volatile("cp.async.wait_all;" ::: "memory");
+    qe_cp_async_wait<0>();
     __syncwarp();
     float acc[1][4] = {{0.f, 0.f, 0.f, 0.f}};
     for (int g0 = gb; g0 < ge; g0 += D) {

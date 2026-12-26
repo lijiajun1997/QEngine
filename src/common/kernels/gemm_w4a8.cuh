@@ -1,3 +1,4 @@
+#include "sm75_compat.cuh"
 //@ Shared GEMM kernels (27B prefill, Flash-Next / Qwen4 dense GEMMs): W4A8 GEMM and its lean variant. Lines 468-933 of gemm.cu before the gemm split.
 //@ Holds: INT8-activation W4 GEMM (W4A8), the lean variant (QE_PREFILL_INT8_KERNEL).
 //@ Piece of gemm.cu, included there inside the anonymous namespace; not a standalone file.
@@ -16,20 +17,16 @@ constexpr float kMagic = 12582912.f;       // 1.5 * 2^23
 constexpr uint32_t kMagicBits = 0x4B400000u;
 
 __device__ __forceinline__ void mma_s8(uint32_t c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_s8_s8_m16n8k32(c, a, b0, b1);
 }
 // first step of a group: C operand = the magic constant (no accumulator zeroing)
 __device__ __forceinline__ void mma_s8_init(uint32_t c[4], const uint32_t a[4], uint32_t b0,
                                             uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%10,%10,%10,%10};"
-        : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(kMagicBits));
+    c[0] = kMagicBits;
+    c[1] = kMagicBits;
+    c[2] = kMagicBits;
+    c[3] = kMagicBits;
+    qe_mma_s8_s8_m16n8k32(c, a, b0, b1);
 }
 
 // 4 nibbles (u = w + 8, even or odd positions of q) -> 4 signed int8 bytes (w)

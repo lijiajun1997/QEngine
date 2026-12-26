@@ -21,6 +21,7 @@
 
 #include "ops.cuh"
 #include "gemv.cuh"
+#include "sm75_compat.cuh"
 
 namespace {
 
@@ -49,25 +50,19 @@ __device__ __forceinline__ void ldsm_x4_t(uint32_t r[4], const void* p) {
                  : "r"((unsigned)__cvta_generic_to_shared(p)));
 }
 __device__ __forceinline__ void mma(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_f16_f32(c, a, b0, b1);
 }
 __device__ __forceinline__ uint32_t h2(float a, float b) {
     __half2 h = __floats2half2_rn(a, b);
     return *reinterpret_cast<uint32_t*>(&h);
 }
 __device__ __forceinline__ void cp_async16(void* smem, const void* gmem) {
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(
-                     (unsigned)__cvta_generic_to_shared(smem)),
-                 "l"(gmem));
+    qe_cp_async(smem, gmem, 16, true);
 }
-__device__ __forceinline__ void cp_commit() { asm volatile("cp.async.commit_group;"); }
-__device__ __forceinline__ void cp_wait0() { asm volatile("cp.async.wait_group 0;"); }
+__device__ __forceinline__ void cp_commit() { qe_cp_async_commit(); }
+__device__ __forceinline__ void cp_wait0() { qe_cp_async_wait<0>(); }
 template <int N>
-__device__ __forceinline__ void cp_wait() { asm volatile("cp.async.wait_group %0;" ::"n"(N)); }
+__device__ __forceinline__ void cp_wait() { qe_cp_async_wait<N>(); }
 
 // fp16 tiles in shared memory, rows of R halves (R = 64 or 128) split in 16-byte chunks whose
 // index is XOR-swizzled with (row & 7): ldmatrix row reads are bank-conflict free.
@@ -1374,32 +1369,35 @@ void dn_chunk_reserve(int nv, int m_max) {
 
 int dn_chunk_min() {
     static const int v = env_int("QE_DN_CHUNK", 64);
-    return v;
+    // The generic single-block prep needs ~90 KiB. On Turing, use QFN's dedicated
+    // two-block prep path instead; generic callers must stay on the sequential kernel.
+    return (kPrepSmem <= (size_t)qe_current_device_max_dynamic_smem()) ? v : 0;
 }
 
 void dn_chunk_init() {
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_prep_kernel<false>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)kPrepSmem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_prep_kernel<true>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)kPrepSmem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_prep_kernel<false, true>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)kPrepSmem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_prep_kernel<false, true, true>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)kPrepSmem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_prep_f2_kernel<1>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)kPrep2Smem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_prep_f2_kernel<0, true>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)kPrep2Smem));
+    const int max_dyn_smem = qe_current_device_max_dynamic_smem();
+    auto set_smem = [max_dyn_smem](auto kernel, size_t bytes) {
+        if (bytes <= (size_t)max_dyn_smem)
+            CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes));
+    };
+    // Register only variants that this card can actually launch. Qwen4's default
+    // prep2 path uses 49 KiB and remains available on 2080 Ti; the 90 KiB prep is skipped.
+    set_smem(dn_chunk_prep_kernel<false>, kPrepSmem);
+    set_smem(dn_chunk_prep_kernel<true>, kPrepSmem);
+    set_smem(dn_chunk_prep_kernel<false, true>, kPrepSmem);
+    set_smem(dn_chunk_prep_kernel<false, true, true>, kPrepSmem);
+    set_smem(dn_prep_f2_kernel<1>, kPrep2Smem);
+    set_smem(dn_prep_f2_kernel<0, true>, kPrep2Smem);
     CUDA_CHECK(cudaFuncSetAttribute(dn_prep_f2_kernel<0, true>, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
     CUDA_CHECK(cudaFuncSetAttribute(dn_prep_f2_kernel<1>, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_scan_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)kScanSmem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_scan2_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)kScanSmem));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_scanv_kernel<32, false>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)scan_smem<32>()));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_scanv_kernel<32, true>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)scan_smem<32>()));
-    CUDA_CHECK(cudaFuncSetAttribute(dn_chunk_scanv_kernel<16, false>, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                    (int)scan_smem<16>()));
+    set_smem(dn_chunk_scan_kernel, kScanSmem);
+    set_smem(dn_chunk_scan2_kernel, kScanSmem);
+    set_smem(dn_chunk_scanv_kernel<32, false>, scan_smem<32>());
+    set_smem(dn_chunk_scanv_kernel<32, true>, scan_smem<32>());
+    set_smem(dn_chunk_scanv_kernel<16, false>, scan_smem<16>());
+    if (kPrepSmem > (size_t)max_dyn_smem)
+        fprintf(stderr, "[dn_chunk] %zu-B single-block prep disabled (device limit %d B); Qwen4 prep2/serial fallback selected\n",
+                kPrepSmem, max_dyn_smem);
 }
 
 // qk / gb as written by dn_qk_kernel; writes o and the state after the m tokens (slot cur + m)
@@ -1420,7 +1418,9 @@ void dn_core_chunked(const float* conv_out, int ch, const DeltaShape& s, const f
     // [q4dnf] QE_DNF_CHECK=1 (debug): with the separate front end's cv / qk / gb also given, run the plain prep first,
     // keep its scratch and report any byte the fused prep writes differently (device printf, also in graphs)
     static const bool chk = env_int("QE_DNF_CHECK", 0) != 0;
-    if (ci && ci->hist32 && chk && conv_out && qk && gb) {
+    const bool compare_prep = ci && ci->hist32 && chk && conv_out && qk && gb &&
+                              kPrepSmem <= (size_t)qe_current_device_max_dynamic_smem();
+    if (compare_prep) {
         if (tl_chk_n < need) {  // (first prefills: eager, as the scratch growth above)
             if (tl_chk) cudaFree(tl_chk);
             CUDA_CHECK(cudaMalloc(&tl_chk, need * 2 + (size_t)s.nv * nch * 4 + 64));
@@ -1433,7 +1433,9 @@ void dn_core_chunked(const float* conv_out, int ch, const DeltaShape& s, const f
     }
     // [q4dnf-2b] ci->prep2 (the caller's QE_DNF_PREP2): 3 = 2-block prep with K2 / V2 on chip ([q4dnf-reg]), 1 = 2-block
     // prep with the K2 / V2 park in the output slots, 0 = the 1-block F32 prep
-    const int prep2 = ci ? ci->prep2 : 0;
+    int prep2 = ci ? ci->prep2 : 0;
+    if (ci && ci->hist32 && prep2 <= 0 && kPrepSmem > (size_t)qe_current_device_max_dynamic_smem())
+        prep2 = 1;  // 2-block F32 prep fits Turing's opt-in shared-memory limit
     if (ci && ci->hist32 && prep2 > 0) {
         if (prep2 == 3)
             dn_prep_f2_kernel<0, true><<<dim3(s.nv, nch), kPrepThreads, kPrep2Smem, st>>>(ch, s, m, tl_scr, tl_gcs, *ci);
@@ -1451,7 +1453,7 @@ void dn_core_chunked(const float* conv_out, int ch, const DeltaShape& s, const f
     else
         dn_chunk_prep_kernel<false><<<dim3(s.nv, nch), kPrepThreads, kPrepSmem, st>>>(conv_out, ch, s, qk, gb, m,
                                                                                 tl_scr, tl_gcs, c0);
-    if (ci && ci->hist32 && chk && conv_out && qk && gb)
+    if (compare_prep)
         dnf_cmp<<<256, 256, 0, st>>>(tl_chk, tl_scr, need, reinterpret_cast<const unsigned*>(tl_chk + need),
                                      reinterpret_cast<const unsigned*>(tl_gcs), (size_t)s.nv * nch, m);
     // QE_DN_SCAN2: 32 (default) / 16 = v slice per block; 1 = 64-column scan with rolling prefetch; 0 = master's scan
@@ -1465,7 +1467,28 @@ void dn_core_chunked(const float* conv_out, int ch, const DeltaShape& s, const f
         CUDA_CHECK(cudaGetDevice(&d));
         CUDA_CHECK(cudaDeviceGetAttribute(&nsm, cudaDevAttrMultiProcessorCount, d));
     }
-    const int scan2 = scan2_env >= 0 ? scan2_env : (ci && ci->scan_auto && s.nv * (DK / 32) > nsm ? 1 : 33);
+    int scan2 = scan2_env >= 0 ? scan2_env : (ci && ci->scan_auto && s.nv * (DK / 32) > nsm ? 1 : 33);
+    // Turing (sm_75) exposes 64 KiB of opt-in dynamic shared memory. The legacy 64-column scan
+    // needs 90,112 B and the 32-column variant needs 73,728 B; both fail at launch. Keep the
+    // Qwen4 auto/forced choice, but select the existing 16-column kernel when it exceeds the device limit.
+    const size_t max_scan_smem = (size_t)qe_current_device_max_dynamic_smem();
+    const size_t scan_need = (scan2 == 16) ? scan_smem<16>()
+                             : (scan2 == 32 || scan2 == 33) ? scan_smem<32>() : kScanSmem;
+    if (scan_need > max_scan_smem) {
+        const size_t fallback_smem = scan_smem<16>();
+        if (fallback_smem > max_scan_smem) {
+            fprintf(stderr, "[dn_chunk] no scan kernel fits: requested=%zu B, VSB16=%zu B, limit=%zu B\n",
+                    scan_need, fallback_smem, max_scan_smem);
+            abort();
+        }
+        static thread_local bool scan_fallback_said = false;
+        if (!scan_fallback_said) {
+            scan_fallback_said = true;
+            fprintf(stderr, "[dn_chunk] scan mode %d needs %zu B (device limit %zu B); using VSB=16 (%zu B)\n",
+                    scan2, scan_need, max_scan_smem, fallback_smem);
+        }
+        scan2 = 16;
+    }
     if (scan2 == 32 || scan2 == 16 || scan2 == 33) {  // v columns per scan block (32 / 16; 33 = 32 + prefetch)
         if (scan2 == 32)
             dn_chunk_scanv_kernel<32, false><<<dim3(s.nv, DK / 32), kThreads, scan_smem<32>(), st>>>(

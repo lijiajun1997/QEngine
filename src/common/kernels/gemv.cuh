@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../common.h"
+#include "sm75_compat.cuh"
 
 // Weight matrices are stored "fragment-packed" so that one 16-byte load per lane yields
 // ready-to-use mma.m16n8k16 A fragments. Activations (M <= 8 tokens) are the B operand,

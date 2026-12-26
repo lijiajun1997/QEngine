@@ -304,14 +304,11 @@ constexpr int AM_K = 72, AM_KS = DHD + 8, AM_VT = 80, AM_PB = 88, AM_PAIRS = BLK
 static_assert(RPER <= AM_K && BLK <= AM_K && AM_PAIRS == 32, "attn_mma shapes");
 // (S reuses the K rows' room once the scores are in registers, P the Q pairs' room: two blocks per SM)
 static_assert(AM_PAIRS * AM_K * 4 <= AM_K * AM_KS * 2, "attn_mma aliasing");
+#include "common/kernels/sm75_compat.cuh"
 // (Q fragments straight from global memory: ~46 KB, two blocks per SM)
 constexpr size_t AM_SMEM = (size_t)AM_K * AM_KS * 2 + (size_t)DHD * AM_VT * 2 + (size_t)AM_PAIRS * AM_PB * 2 + AM_K * 4 + AM_PAIRS * 8;
 static_assert(AM_SMEM + 64 <= 48 * 1024, "attn_mma: within the default dynamic smem (no per-device attribute; review L5)");
-__device__ __forceinline__ void am_mma_q(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
-                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-}
+__device__ __forceinline__ void am_mma_q(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) { qe_mma_bf16_f32(c, a, b0, b1); }
 __global__ void __launch_bounds__(256) k_attn_mma(const bf16* __restrict__ q, const bf16* __restrict__ kb,
                                                        const bf16* __restrict__ vb, Ring ring, int l,
                                                        const int* __restrict__ pos, float* __restrict__ work) { QE_IDLE_PROBE_SITE;

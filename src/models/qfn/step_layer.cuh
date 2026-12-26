@@ -338,7 +338,7 @@ void Worker::gdn(Layer& L, int li, int pos, int m) {
         } else
         k_dn_conv_d<<<(ch + 255) / 256, 256, 0, st_>>>(proj_, ld, ch, L.conv_w, L.conv_hist, L.conv_pend, posd_ + 1, cv, m, true);
         float* o = gates_;
-        if (cmin > 0 && m >= cmin) {  // chunked (WY) delta rule on tensor cores (dn_chunk.cu of the 27B engine)
+        if (cmin > 0 && m >= cmin && ::dn_chunk_min() > 0) {  // chunked (WY) delta rule on tensor cores (dn_chunk.cu of the 27B engine)
             // rows of a previous forward still pending: commit them first (m = 0: commit + state write only)
             k_dn_rec_d<<<dim3(vl, 16), 128, 0, st_>>>(cv, ch, kl, vl, p_.k0, p_.v0, proj2_, L.A, L.dtb, L.S, L.rec_pend,
                                                        posd_ + 1, stepc_, o, 0, true);
@@ -710,10 +710,11 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                         L.ikb, iq, pp, p_, lbmax, mr, iscore_, rbcur_);
                 else if (ist && (pf_ ? itc : idx_tc_dec()))  // (and more than 8 decode rows under FLASH_IDX_TC_DEC)
                     k_idx_score_mma<<<dim3((lbmax + IT_BLK - 1) / IT_BLK, (mr + IT_ROWS - 1) / IT_ROWS), 256, IT_SMEM, st_>>>(L.ikb, iq, pp, p_, lbmax, mr, iscore_, rbcur_);
-                else if (ist && mr > 8)  // rows x blocks tiles: keys read once per 16 rows
+                else if (ist && mr > 8 && (int)IS_SMEM <= qe_current_device_max_dynamic_smem())  // rows x blocks tiles: keys read once per 16 rows
                     k_idx_score_t<<<dim3((lbmax + IS_BLK - 1) / IS_BLK, (mr + IS_ROWS - 1) / IS_ROWS), 256, IS_SMEM, st_>>>(L.ikb, iq, pp, p_, lbmax, mr, iscore_, rbcur_);
-                else if (ist && mr >= 2 && idx_tile_dec())  // [e-idxtile] decode rows: tiles of 4 / 8 rows, keys read once
-                    (mr <= 4 ? k_idx_score_t<4> : k_idx_score_t<8>)<<<dim3((lbmax + IS_BLK - 1) / IS_BLK, 1), 256, IS_SMEM, st_>>>(L.ikb, iq, pp, p_, lbmax, mr, iscore_, rbcur_);
+                else if (ist && mr >= 2 && mr <= 8 && idx_tile_dec())  // [e-idxtile] decode rows: tiles of 4 / 8 rows, keys read once
+                    (mr <= 4 ? k_idx_score_t<4> : k_idx_score_t<8>)<<<dim3((lbmax + IS_BLK - 1) / IS_BLK, 1), 256,
+                        mr <= 4 ? idx_score_tile_smem(4) : idx_score_tile_smem(8), st_>>>(L.ikb, iq, pp, p_, lbmax, mr, iscore_, rbcur_);
                 else
                 k_idx_score<<<dim3((lbmax + 255) / 256, mr), 256, 0, st_>>>(L.ikb, iq, pp, p_, lbmax, iscore_, nullptr, rbcur_);
                 KCHK("k_idx_score");
@@ -834,7 +835,9 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
             static const bool rows_k = env_int("FLASH_ATTN_ROWS", 1);
             static const bool tc_k = env_int("FLASH_ATTN_TC", 1);
             if (tc_k && !sel_on_ && mr > 8 && !dinv) {  // prefill chunk without block selection: tensor cores
-                static const int tcv = env_int("FLASH_ATTN_TC", 2);
+                static const int tcv_requested = env_int("FLASH_ATTN_TC", 2);
+                const int tcv = (tcv_requested == 1 && (int)TA_SMEM > qe_current_device_max_dynamic_smem())
+                                    ? 2 : tcv_requested;
                 if (tcv == 2) {  // 2 heads x 32 rows per block, fast fp8 widening, Q in registers
                     AttnDst d{};
                     d.o[0] = attn_x_;

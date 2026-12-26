@@ -1,3 +1,4 @@
+#include "sm75_compat.cuh"
 // Shared GEMV kernels (27B, Flash-Next / Qwen4): fp16-accumulate GEMV, W16, W8 kernels. Lines 295-1037 of gemv.cu before the shared-kernels split.
 // Holds: gemv_w4h / w4hw, xh_pack, gemv_w16(h), repack kernels, w16_to_h, gemv_w8 / w8h / w8v / w8p.
 // Piece of gemv.cu, included there inside the anonymous namespace; not a standalone file.
@@ -277,13 +278,7 @@ __global__ void repack_w16_kernel(const bf16* __restrict__ src, int N, int K,
     dst[idx] = *reinterpret_cast<const uint32_t*>(src + (size_t)row * K + k);
 }
 
-__device__ __forceinline__ void mma_f16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-}
+__device__ __forceinline__ void mma_f16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) { qe_mma_f16_f32(c, a, b0, b1); }
 
 
 // bf16 W16 GEMV reading the XH activations (QE_GEMV_H16): the weights are an fp16 copy of the bf16
@@ -743,4 +738,3 @@ __global__ void gemv_w8p_kernel(const uint4* __restrict__ q, const bf16* __restr
     }
     reduce_store_nt<NT>(acc, nwarps, y, ldy, m, r * 16, false);
 }
-

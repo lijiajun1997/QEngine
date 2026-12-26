@@ -198,7 +198,15 @@ endif()
 
 # Qwen3.8-Flash-Next engine (preview)
 # kernels + safetensors without the 27B engine / C API (libqflash must not export libqengine's qe_* symbols)
-add_library(qkernels OBJECT ${KERNELS} src/common/load_safetensors.cpp ${QE_WIN_SRC})
+set(QE_QFN_KERNELS ${KERNELS})
+# QFN/Qwen4 uses the shared attention and DeltaNet kernels; only legacy Q27 leaves are excluded.
+foreach(_qe_q27_leaf src/models/q27/drafter_dflash.cu src/models/q27/attention_dn_ab.cu
+                     src/models/q27/arch/gemm_d8.cu src/models/q27/arch/bench_inventor.cu
+                     src/models/q27/attention_lsa.cu src/models/q27/drafter_spec.cu
+                     src/models/q27/arch/bench_spin.cu)
+  list(REMOVE_ITEM QE_QFN_KERNELS ${_qe_q27_leaf})
+endforeach()
+add_library(qkernels OBJECT ${QE_QFN_KERNELS} src/common/load_safetensors.cpp ${QE_WIN_SRC})
 target_include_directories(qkernels PUBLIC src)
 add_executable(qe_w8q src/tools/qe_w8q.cu src/common/build_id.cpp $<TARGET_OBJECTS:qkernels>)
 add_dependencies(qe_w8q qe_build_id)

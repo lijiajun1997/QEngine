@@ -1,6 +1,7 @@
 //@ Shared GEMM kernels (27B prefill, Flash-Next / Qwen4 dense GEMMs): W4 GEMM, fp16-accumulate W4 GEMM. Lines 26-467 of gemm.cu before the gemm split.
 //@ Holds: the anonymous namespace opens here; W4 GEMM tiles and kernels, fp16-accumulate variant.
 //@ Piece of gemm.cu, included there first, at file scope; not a standalone file.
+#include "sm75_compat.cuh"
 namespace {
 
 constexpr int BT = 128;   // tokens per block
@@ -12,20 +13,26 @@ constexpr int kThreads = 256;
 template <int WT> constexpr int block_rows() { return 32 * (8 / WT); }
 
 __device__ __forceinline__ void cp_async16(void* smem, const void* gmem, bool pred) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+    qe_cp_async(smem, gmem, 16, pred);
+#else
     const unsigned s = __cvta_generic_to_shared(smem);
     const int n = pred ? 16 : 0;
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::"r"(s), "l"(gmem), "r"(n));
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" :: "r"(s), "l"(gmem), "r"(n));
+#endif
 }
 __device__ __forceinline__ void cp_async8(void* smem, const void* gmem, bool pred) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+    qe_cp_async(smem, gmem, 8, pred);
+#else
     const unsigned s = __cvta_generic_to_shared(smem);
     const int n = pred ? 8 : 0;
-    asm volatile("cp.async.ca.shared.global [%0], [%1], 8, %2;" ::"r"(s), "l"(gmem), "r"(n));
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 8, %2;" :: "r"(s), "l"(gmem), "r"(n));
+#endif
 }
-__device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;"); }
+__device__ __forceinline__ void cp_async_commit() { qe_cp_async_commit(); }
 template <int N>
-__device__ __forceinline__ void cp_async_wait() {
-    asm volatile("cp.async.wait_group %0;" ::"n"(N));
-}
+__device__ __forceinline__ void cp_async_wait() { qe_cp_async_wait<N>(); }
 
 __device__ __forceinline__ void ldmatrix_x4(uint32_t r[4], const void* smem) {
     const unsigned s = __cvta_generic_to_shared(smem);
@@ -35,11 +42,7 @@ __device__ __forceinline__ void ldmatrix_x4(uint32_t r[4], const void* smem) {
 }
 
 __device__ __forceinline__ void mma_bf16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_bf16_f32(c, a, b0, b1);
 }
 
 // X tile in shared memory: [BT tokens][BK k] bf16, 128-byte rows, 16-byte chunks XOR-swizzled
@@ -222,13 +225,7 @@ __global__ void __launch_bounds__(kThreads) gemm_kernel(const uint4* __restrict_
 // a chunk of 64 products then stays far below the fp16 range (64 * 8 * 16 = 8192). Each chunk's
 // fp16 partial is scaled by the weight group scale and added to fp32 accumulators; the token
 // scale is applied in the epilogue.
-__device__ __forceinline__ void mma_h16(uint32_t c[2], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, "
-        "{%0,%1};"
-        : "+r"(c[0]), "+r"(c[1])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-}
+__device__ __forceinline__ void mma_h16(uint32_t c[2], const uint32_t a[4], uint32_t b0, uint32_t b1) { qe_mma_f16_f16(c, a, b0, b1); }
 
 __device__ __forceinline__ void dequant_int_h(uint32_t q, uint32_t a[4]) {
     const half2 bias = __halves2half2(__float2half(1032.f), __float2half(1032.f));
@@ -442,4 +439,3 @@ __global__ void __launch_bounds__(kThreads) gemm_h_kernel(const uint4* __restric
         }
     }
 }
-

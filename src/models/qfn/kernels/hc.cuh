@@ -178,10 +178,7 @@ __device__ __forceinline__ uint32_t s8x2_f16(uint32_t t) {
     __half2 h = __hsub2(*reinterpret_cast<__half2*>(&v), __float2half2_rn(1152.f));
     return *reinterpret_cast<uint32_t*>(&h);
 }
-__device__ __forceinline__ void mma16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
-                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3]) : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-}
+__device__ __forceinline__ void mma16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) { qe_mma_f16_f32(c, a, b0, b1); }
 __device__ __forceinline__ void a_from_w8(uint32_t lo, uint32_t hi, uint32_t a[4]) {
     a[0] = s8x2_f16(__byte_perm(lo, 0, 0x4140));
     a[1] = s8x2_f16(__byte_perm(lo, 0, 0x4342));
@@ -921,4 +918,3 @@ __global__ void k_ple_conv(const float* __restrict__ gv, const float* __restrict
 #pragma unroll
         for (int j = 0; j < 9; j++) hist[j * RW + c] = h[j];
 }
-

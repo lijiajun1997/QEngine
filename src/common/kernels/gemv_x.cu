@@ -12,6 +12,7 @@
 // per-chunk fp16 mma chain and xh_flush, slices added in the same order as reduce_store_nt -> bit-identical
 // to gemv_w4h / gemv_w4hw / skinny_w4h for every m (batch == alone).
 #include "gemv.cuh"
+#include "sm75_compat.cuh"
 #include "../idle_probe.cuh"  // [q35-idle] QE_IDLE_PROBE_SITE (empty unless QE_IDLE_PROBE)
 #include "gemv_h16.cuh"
 
@@ -24,12 +25,10 @@ __device__ __forceinline__ uint4 ldg_stream(const uint4* p) {
                  : "l"(p));
     return v;
 }
-__device__ __forceinline__ void cp_async16(unsigned smem, const void* gmem) {
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(smem), "l"(gmem));
-}
-__device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;"); }
+__device__ __forceinline__ void cp_async16(unsigned smem, const void* gmem) { qe_cp_async_u(smem, gmem, 16); }
+__device__ __forceinline__ void cp_async_commit() { qe_cp_async_commit(); }
 template <int N>
-__device__ __forceinline__ void cp_async_wait() { asm volatile("cp.async.wait_group %0;" ::"n"(N)); }
+__device__ __forceinline__ void cp_async_wait() { qe_cp_async_wait<N>(); }
 __device__ __forceinline__ float silu_f(float x) { return x / (1.f + __expf(-x)); }
 
 constexpr int kRowB = 144;  // 128 bytes of a chunk row + 16 padding (conflict-free 32-byte lane reads)
@@ -892,6 +891,9 @@ void set_attr() {
 void gemv_x_init() {
     int dev;
     CUDA_CHECK(cudaGetDevice(&dev));
+    // The staged GEMV-X variants request up to 99 KiB shared memory; leave them disabled on SM75.
+    // Their callers observe the null workspace and fall back to the regular W4 GEMV kernels.
+    if (!qe_current_device_supports_mbarrier()) return;
     if (g_red[dev]) return;
     CUDA_CHECK(cudaMalloc(&g_red[dev], kRedFloats * 4));
     CUDA_CHECK(cudaMalloc(&g_ctr[dev], kMaxGroups * 4));

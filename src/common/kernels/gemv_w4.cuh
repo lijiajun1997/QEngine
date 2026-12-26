@@ -1,6 +1,7 @@
 // Shared GEMV kernels (27B, Flash-Next / Qwen4): INT4 GEMV kernels. Lines 12-294 of gemv.cu before the shared-kernels split.
 // Holds: the anonymous namespace opens here; row reduce helpers, gemv_w4, xpack, gemv_w4p.
 // Piece of gemv.cu, included there first, at file scope; not a standalone file.
+#include "sm75_compat.cuh"
 namespace {
 
 __device__ __forceinline__ uint4 ldg_stream(const uint4* p) {
@@ -12,11 +13,7 @@ __device__ __forceinline__ uint4 ldg_stream(const uint4* p) {
 }
 
 __device__ __forceinline__ void mma_bf16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_bf16_f32(c, a, b0, b1);
 }
 
 // Unsigned nibbles (w+8) -> bf16x2 (w) without int->float conversion: OR the nibble into

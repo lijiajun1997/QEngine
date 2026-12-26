@@ -1,3 +1,4 @@
+#include "sm75_compat.cuh"
 //@ Shared GEMM kernels (27B prefill, Flash-Next / Qwen4 dense GEMMs): W4A8 with activations as the A operand. Lines 934-2211 of gemm.cu before the gemm split.
 //@ Holds: the A-operand W4A8 kernels and their tiles.
 //@ Piece of gemm.cu, included there inside the anonymous namespace; not a standalone file.
@@ -16,20 +17,16 @@
 //   next instead of serialising on a per-tile accumulator (the old kernel's 57 % tensor pipe).
 // Warp tile: (TB / WT) tokens x 32 rows; block: 8 warps = (8 / WT) row groups x WT token groups.
 __device__ __forceinline__ void mma_s8u8(uint32_t c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k32.row.col.s32.s8.u8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%0,%1,%2,%3};"
-        : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+    qe_mma_s8_u8_m16n8k32(c, a, b0, b1);
 }
 // first step of a sub-group: C = the record constants of tokens g (c0, c1) and g + 8 (c2, c3)
 __device__ __forceinline__ void mma_s8u8_init(uint32_t c[4], const uint32_t a[4], uint32_t b0,
                                               uint32_t b1, uint32_t cg, uint32_t cg8) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k32.row.col.s32.s8.u8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%10,%10,%11,%11};"
-        : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(cg), "r"(cg8));
+    c[0] = cg;
+    c[1] = cg;
+    c[2] = cg8;
+    c[3] = cg8;
+    qe_mma_s8_u8_m16n8k32(c, a, b0, b1);
 }
 
 // NWB: weight stage buffers (issued NWB - 1 stages ahead); the scale rows have NWB + 1 buffers
@@ -399,12 +396,11 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8t_kernel(const uint4* _
 
 // init step with the C quad of the record (4 distinct PTX registers: ptxas uses the LDS.128 quad)
 __device__ __forceinline__ void mma_s8u8_initq(uint32_t c[4], const uint32_t a[4], uint32_t b0, uint32_t b1, const float4 q) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k32.row.col.s32.s8.u8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%10,%11,%12,%13};"
-        : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(__float_as_uint(q.x)),
-          "r"(__float_as_uint(q.y)), "r"(__float_as_uint(q.z)), "r"(__float_as_uint(q.w)));
+    c[0] = __float_as_uint(q.x);
+    c[1] = __float_as_uint(q.y);
+    c[2] = __float_as_uint(q.z);
+    c[3] = __float_as_uint(q.w);
+    qe_mma_s8_u8_m16n8k32(c, a, b0, b1);
 }
 
 template <uint32_t M> __device__ __forceinline__ uint32_t and_v(uint32_t a) {
@@ -429,11 +425,11 @@ template <uint32_t M, uint32_t X> __device__ __forceinline__ uint32_t andxor_v(u
     return r;
 }
 __device__ __forceinline__ void mma_s8s8_initq(uint32_t c[4], const uint32_t a[4], uint32_t b0, uint32_t b1, const uint4 q) {
-    asm volatile(
-        "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, "
-        "{%8,%9}, {%10,%11,%12,%13};"
-        : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
-        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(q.x), "r"(q.y), "r"(q.z), "r"(q.w));
+    c[0] = q.x;
+    c[1] = q.y;
+    c[2] = q.z;
+    c[3] = q.w;
+    qe_mma_s8_s8_m16n8k32(c, a, b0, b1);
 }
 // x tile rows of 144 B (128 B + 16 B pad): ldmatrix rows of a matrix land in 8 distinct 16-B bank
 // groups without an XOR swizzle, so every per-step offset is an immediate
@@ -662,13 +658,12 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8v_kernel(const uint4* _
                 const unsigned par = ((kx / NST) + 1) & 1;
                 uint32_t ok;
                 do {
-                    asm volatile("{ .reg .pred p; mbarrier.test_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p; }"
-                                 : "=r"(ok) : "r"(eb), "r"(par) : "memory");
+                    ok = qe_mbarrier_test_wait(eb, par) ? 1u : 0u;
                     if (NSL && !ok) __nanosleep(NSL);
                 } while (!ok);
             }
             const unsigned d = sm0 + stage * XST + (idx >> 3) * kXRow + (idx & 7) * 16;
-            if (!(AB & 128)) asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::"r"(d), "l"(xg[i]), "r"(xok[i] ? 16 : 0));
+            if (!(AB & 128)) qe_cp_async_u(d, xg[i], 16, xok[i] ? 16 : 0);
             xg[i] += BKI;
         }
 #pragma unroll
@@ -676,30 +671,30 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8v_kernel(const uint4* _
             const int idx = tid + i * kThreads;
             if ((TB / 16) * BLK % kThreads == 0 || idx < (TB / 16) * BLK) {
                 const unsigned d = srec0 + stage * RST + idx * 16;
-                if (!(AB & 128)) asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::"r"(d), "l"(rg[i]), "r"(rok[i] ? 16 : 0));
+                if (!(AB & 128)) qe_cp_async_u(d, rg[i], 16, rok[i] ? 16 : 0);
             }
             rg[i] += BLK;
         }
         if constexpr (WSM) {  // this lane's 4 packed weight words of the stage (row tiles rt0, rt0 + 1, 2 chunks)
             const unsigned d = wsm0 + ((stage * 8 + warp) * 4 * 32 + lane) * 16;
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, 16;" ::"r"(d), "l"(wg0));
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, 16;" ::"r"(d + 32 * 16), "l"(wg0 + 32));
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, 16;" ::"r"(d + 2 * 32 * 16), "l"(wg1));
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, 16;" ::"r"(d + 3 * 32 * 16), "l"(wg1 + 32));
+            qe_cp_async_u(d, wg0, 16, 16);
+            qe_cp_async_u(d + 32 * 16, wg0 + 32, 16, 16);
+            qe_cp_async_u(d + 2 * 32 * 16, wg1, 16, 16);
+            qe_cp_async_u(d + 3 * 32 * 16, wg1 + 32, 16, 16);
             wg0 += 64;
             wg1 += 64;
         }
         if constexpr (CS2) {  // weight-scale rows of the same stage (ring by global stage)
             if (wt == 0 && lane < 4) {
                 const unsigned d = ssm0 + ((kx & 3) * 8 + wr) * 64 + lane * 16;
-                asm volatile("cp.async.cg.shared.global [%0], [%1], 16, 16;" ::"r"(d), "l"(sg));
+                qe_cp_async_u(d, sg, 16, 16);
             }
             sg += 16;
             xs_left--;
         }
         if constexpr (MB) {
             const unsigned fb = mb0 + stage * 8;  // full[stage]: completes when every thread's copies landed
-            asm volatile("cp.async.mbarrier.arrive.noinc.shared.b64 [%0];" ::"r"(fb));
+            qe_cp_async_mbarrier_arrive(fb);
         }
         kx++;
     };
@@ -707,7 +702,7 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8v_kernel(const uint4* _
         if constexpr (CS2) return;  // (part of the load stream)
         if (wt == 0 && lane < 4) {
             const unsigned d = ssm0 + ((kw & 3) * 8 + wr) * 64 + lane * 16;  // ring by global stage
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, 16;" ::"r"(d), "l"(sg));
+            qe_cp_async_u(d, sg, 16, 16);
         }
         sg += 16;
         kw++;
@@ -783,8 +778,8 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8v_kernel(const uint4* _
     };
     if (MB && tid == 0)
         for (int b = 0; b < NST; b++) {
-            asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(mb0 + b * 8), "r"(kThreads));
-            asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(mb0 + NST * 8 + b * 8), "r"(8));
+            qe_mbarrier_init(mb0 + b * 8, kThreads);
+            qe_mbarrier_init(mb0 + NST * 8 + b * 8, 8);
         }
     int gsc = 0;  // global count of consumed stages (buffer gsc % NST, phase gsc / NST)
     bool first = true;
@@ -866,8 +861,7 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8v_kernel(const uint4* _
                 const unsigned fb = mb0 + stage * 8, par = (gsc / NST) & 1;
                 uint32_t ok;
                 do {
-                    asm volatile("{ .reg .pred p; mbarrier.test_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p; }"
-                                 : "=r"(ok) : "r"(fb), "r"(par) : "memory");
+                    ok = qe_mbarrier_test_wait(fb, par) ? 1u : 0u;
                     if (NSL && !ok) __nanosleep(NSL);
                 } while (!ok);
             } else {
@@ -1062,7 +1056,7 @@ __global__ void __launch_bounds__(kThreads, MINB) gemm_i8v_kernel(const uint4* _
                 __syncwarp();
                 if (lane == 0) {
                     uint64_t st;
-                    asm volatile("mbarrier.arrive.shared.b64 %0, [%1];" : "=l"(st) : "r"(mb0 + NST * 8 + stage * 8) : "memory");
+                    qe_mbarrier_arrive(mb0 + NST * 8 + stage * 8);
                 }
             }
             gsc++;

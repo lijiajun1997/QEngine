@@ -442,6 +442,17 @@ void gemm_i8_run(int G, const W4& w, const bf16* x, int ldx, float* c, int ldc, 
 // W4A8 dispatch by candidate index and kernel variant
 void gemm_i8_dispatch(int var, int ci, int G, const W4& w, const bf16* x, int ldx, float* c, int ldc, int t,
                       cudaStream_t st) {
+    // The optimized v-kernel variants use mbarrier. Turing has no mbarrier instruction, and
+    // its block-barrier fallback is not valid at every warp-specialized wait site. Keep the
+    // measured Ampere default on sm80+, but use the existing synchronous-pipeline t-kernel on sm75.
+    if (var >= 2 && !qe_current_device_supports_mbarrier()) {
+        static std::atomic<bool> warned_sm75{false};
+        if (!warned_sm75.exchange(true))
+            fprintf(stderr, "[qengine] sm75 detected: W4A8 mbarrier variants disabled; using safe gemm_i8t path\n");
+        var = 1;
+    }
+    // Only variants 100/101 have the fused GLU activation-quantization epilogue; the sm75
+    // fallback intentionally clears this so the normal pre-quantization path is used.
     tl_gluq_var = var == 100 || var == 101;
     if (var == 2) {  // warp-specialized variant (gate 1), 256 x 64 tiles
         if (G == 128) gemm_i8_cfg<64, 1, 128, false, true, 0, 64, 1, STAGES, 3, true, true>(w, x, ldx, c, ldc, t, 1, st);

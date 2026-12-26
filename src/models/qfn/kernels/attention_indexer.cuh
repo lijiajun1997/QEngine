@@ -39,6 +39,9 @@ __global__ void k_idx_score(const bf16* __restrict__ ikb, const float* __restric
 // 256 threads, dynamic smem IS_SMEM. Same arithmetic per score as k_idx_score (fp32, heads summed in order).
 constexpr int IS_ROWS = 16, IS_BLK = 64;
 constexpr size_t IS_SMEM = (size_t)(IS_ROWS * IDX_NH * IDX_HD + IDX_HD * (IS_BLK + 1)) * 4;
+constexpr size_t idx_score_tile_smem(int rows) {
+    return (size_t)(rows * IDX_NH * IDX_HD + IDX_HD * (IS_BLK + 1)) * 4;
+}
 // [e-idxtile] R rows per tile (16, or 8 / 4 for decode rows: 256 / R threads per row, IS_BLK * R / 256 blocks each);
 // every R gives each score the same chain (k ascending, fp32 FMA per head, heads summed in order)
 template <int R = IS_ROWS>
@@ -133,11 +136,11 @@ __global__ void __launch_bounds__(256) k_idx_score_mma(const bf16* __restrict__ 
         const int b = i >> 4, c = i & 15;
         const unsigned dst = (unsigned)__cvta_generic_to_shared(Ks + b * IT_SROW + c * 8);
         if (b0 + b < min(lbmax, nlbl))  // (live blocks only: no read past the tile's last visible block, review L1)
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(dst), "l"(ikb + (size_t)(b0 + b) * IDX_HD + c * 8));
+            qe_cp_async_u((unsigned)(dst), (ikb + (size_t)(b0 + b) * IDX_HD + c * 8), 16, (16));
         else
             *reinterpret_cast<uint4*>(Ks + b * IT_SROW + c * 8) = make_uint4(0u, 0u, 0u, 0u);
     }
-    asm volatile("cp.async.commit_group;");
+    qe_cp_async_commit();
     // q fragments while the keys land: q-rows g (row rr0 = g >> 2, head g & 3) and g + 8 (row 2 + (g >> 2))
     const int rw0 = r0 + 4 * warp;  // this warp's first row
     const int h = g & 3, ra = rw0 + (g >> 2), rb = rw0 + 2 + (g >> 2);
@@ -155,7 +158,7 @@ __global__ void __launch_bounds__(256) k_idx_score_mma(const bf16* __restrict__ 
             ah[kk][e] = bf2_pack(hx, hy);
             al[kk][e] = bf2_pack(v.x - hx, v.y - hy);
         }
-    asm volatile("cp.async.wait_group 0;");
+    qe_cp_async_wait<0>();
     __syncthreads();
     const float rs = rsqrtf((float)IDX_HD);
     const int posa = *pos0 + ra, posb = *pos0 + rb;
@@ -260,11 +263,11 @@ __device__ __forceinline__ void idx_tc_stage(bf16* Ks, const bf16* __restrict__ 
         const int b = i >> 4, c = i & 15;
         if (k0 + b < khi) {
             const unsigned dst = (unsigned)__cvta_generic_to_shared(Ks + b * IT_SROW + c * 8);
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(dst), "l"(ikb + (size_t)(k0 + b) * IDX_HD + c * 8));
+            qe_cp_async_u((unsigned)(dst), (ikb + (size_t)(k0 + b) * IDX_HD + c * 8), 16, (16));
         } else
             *reinterpret_cast<uint4*>(Ks + b * IT_SROW + c * 8) = make_uint4(0u, 0u, 0u, 0u);
     }
-    asm volatile("cp.async.commit_group;");
+    qe_cp_async_commit();
 }
 // The live keys split evenly over a fixed grid G (the resident blocks: the engine's idx_tcb_g_, set at load; graph-safe:
 // the split is computed from *pos0 on the device); each block streams its range in chunks of 16 x (NW / NT) key blocks
@@ -303,7 +306,7 @@ __global__ void __launch_bounds__(NW * 32) k_idx_score_tcb(const bf16* __restric
         // chunk c + ST - 1 into the stage chunk c - 1 used (free: the barrier at the end of the last step)
         const int cn = c + ST - 1;
         idx_tc_stage(Ks + (cn % ST) * CH * IT_SROW, ikb, lo + cn * CH, cn < nch ? CH : 0, hi);
-        asm volatile("cp.async.wait_group %0;" ::"n"(ST - 1));  // (chunk c's group done; the ST - 1 later may fly)
+        qe_cp_async_wait<(ST - 1)>();  // (chunk c's group done; the ST - 1 later may fly)
         __syncthreads();
         const int k0 = lo + c * CH + kw;
         if (k0 < hi) idx_tc_group(Ks + ((c % ST) * CH + kw) * IT_SROW, ah, al, lane, k0, ra, rb, nlba, nlbb, lbmax, scores);
