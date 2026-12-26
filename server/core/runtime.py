@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 
 from engine import drain_logs
+from logtee import child_flags
 from qe_env import env_float, env_int, env_str
 
 
@@ -167,7 +168,7 @@ def run_bounded(cmd, timeout):
     subprocess.run(timeout=) waits for it without a bound)."""
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                             text=True, start_new_session=True)
+                             text=True, **child_flags())
     except Exception as ex:
         print(f"[hang] {cmd[0]}: {ex}", flush=True)
         return None
@@ -247,7 +248,7 @@ def hard_exit_guard(after_s, code=75):
                "        try: os.kill(p, s)\n"
                "        except OSError: pass\n")
         subprocess.Popen([sys.executable, "-I", "-c", src, str(os.getpid()), str(after_s + 10.0)], stdin=r,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **child_flags())
         os.close(r)
         os.set_inheritable(w, False)
         hard_exit_guard.keep = w  # held open until the process exits

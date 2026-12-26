@@ -595,6 +595,8 @@ class Router:
         cmd = [sys.executable, os.path.join(ROOT, "server", "app.py")] + worker_argv(sys.argv[1:], i, self.socks[i], self.args,
                                                                                        self.n, len(self.groups[i]))
         kw = {} if IS_WIN else {"pass_fds": (self.ngfd,) if self.ngfd is not None else ()}  # [win] (no pass_fds)
+        if IS_WIN:
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW  # a windowless server spawns no console
         p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=ROOT, **kw)
         self.misses[i] = 0
         self.spawned[i] = time.time()

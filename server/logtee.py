@@ -26,6 +26,14 @@ def default_path(name):
     return os.path.join(os.path.expanduser("~/.cache/qengine/logs"), re.sub(r"[^\w.-]+", "_", name) + ".log")
 
 
+# a child of a windowless server (pythonw) would open a console window of its own: on Windows
+# the child gets no console instead of a new one; elsewhere it keeps its own session
+def child_flags():
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {"start_new_session": True}
+
+
 def install(path, max_mb=64, keep=3, header=""):
     """Tee fd 1 / fd 2 into `path` (rotated at max_mb, `keep` old files). Returns the tee's pid."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -37,7 +45,7 @@ def install(path, max_mb=64, keep=3, header=""):
     # last lines (it ends at the pipe's EOF, i.e. when the server and everything that inherited its fds exit)
     child = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), path, str(max_mb), str(keep),
                               str(os.getpid())], stdin=r, stdout=out, stderr=out, close_fds=True,
-                             start_new_session=True)
+                             **child_flags())
     os.close(r)
     os.dup2(w, 1)
     os.dup2(w, 2)
