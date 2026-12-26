@@ -268,7 +268,8 @@ class Generator:
             if hasattr(self.vision, "most_bytes") and self.vision.cuda:  # Mistral 5 on four small cards keeps this free (state.cuh)
                 os.environ["M5_VISION_ROOM"] = f"{self.vision.dev.index or 0}:{self.vision.room_bytes()}"
             print(f"vision encoder on {dev} in {time.time() - t0:.1f}s "
-                  f"(max {args.max_image_pixels / 1e6:.1f} MPix per image)", flush=True)
+                  f"(max {args.max_image_pixels / 1e6:.1f} MPix per image)"
+                  + ("; the weights load with the first image" if getattr(self.vision, "lazy", False) else ""), flush=True)
         if prof.defaults.get("adapter"):  # [shared-srv] an engine with its own Python adapter (DSV4: server/dsv4_engine.py)
             import importlib
             mod, cls = prof.defaults["adapter"].split(":")

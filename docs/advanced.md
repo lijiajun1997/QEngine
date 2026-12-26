@@ -468,6 +468,7 @@ With `--vision 1` (the Qwen3.8 models):
 | `QE_VISION_DTYPE` | Flash-Next `fp16`, 27B `bf16` | Precision of the encoder's matrix products (`fp16` or `bf16`); on Flash-Next `bf16` is less accurate at the same speed. |
 | `QE_VISION_RES32` | Flash-Next `1`, 27B `0` | `1` keeps the encoder's residual stream in fp32. `0` only for comparison. |
 | `QE_VISION_CACHE_MB` | `2048` | Host-RAM cache of encoded images, so an image repeated in a conversation is encoded once. Raise it when conversations carry many distinct images. |
+| `QE_VISION_LAZY` | `0` | `1` reads the encoder's weights (and warms it up) only when the first image arrives: a text-only server starts without paying for the vision tower. On the CPU the warm-up encode of the largest image costs minutes and reserves nothing, so `1` cuts the start-up by that much. |
 | `QE_VISION_RETRY_S` | `60` | Seconds between retries of an encoder that failed on the GPU. A CUDA error or out-of-memory in the encoder first frees its memory, has the engine lend room and retries once (one `vision: encoder CUDA error` log line). Only if that fails too is the encoder marked unavailable: image requests get HTTP 503 while text is served as usual, `/health` says `degraded` with `vision: broken`, and the encoder is tried again at most this often. |
 
 `--vision-device` picks the GPU of the encoder (default: the last one), `--max-image-pixels` the largest image

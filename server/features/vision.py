@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import threading
 import time
 import traceback
 
@@ -42,6 +43,7 @@ class VisionEncoder:
         cfg = json.load(open(os.path.join(model_dir, "config.json")))
         v = cfg["vision_config"]
         self.cfg = cfg
+        self.model_dir = model_dir
         mt = cfg.get("model_type", "")
         # [q35-vision] Qwen4-35B-A3B (qwen4_moe): the same tower shape as Flash-Next's (27 x 1152, out 2048); the Flash-Next
         # precision defaults (fp32 residual, fp16 GEMMs) apply, checked against an HF fp32 forward
@@ -96,6 +98,33 @@ class VisionEncoder:
         self.reserve = None  # callable(bytes): the server's VRAM lending hook (ondemand)
         self.retry_s = float(env_int("QE_VISION_RETRY_S", 60))
         self.hw = None
+        self.w = None
+        self.whost = None
+        self.pe_w = None
+        self.wbuf = None
+        self.wfree = [None, None]
+        self.copy_stream = None
+        self.cache = {}  # image digest -> (embeddings on CPU, (t, h, w))
+        # the encoder's launches go through gate() (a context manager; the server sets the engine's driver gate,
+        # Engine.driver_gate): with LAZY module loading a new image shape loads kernels, which must not happen while
+        # the engine's collectives spin on this card. The start-up encode below runs
+        # before the engine exists: no gate needed
+        self.gate = contextlib.nullcontext
+        self.cache_bytes, self.cache_limit = 0, env_int("QE_VISION_CACHE_MB", 2048) << 20
+        # QE_VISION_LAZY=1: the tower's weights are read (and the encoder warmed up) only when the first
+        # image arrives. A text-only server then starts without paying for the vision tower (on the CPU
+        # the warm-up encode of the largest image costs minutes and buys nothing: it exists to reserve
+        # device memory for the KV cache, which is planned long before).
+        self.lazy = bool(env_int("QE_VISION_LAZY", 0))
+        self._weights_ready = False
+        self._load_lock = threading.Lock()
+        if not self.lazy:
+            self._load_weights()
+
+    def _load_weights(self):
+        """read the tower's weights and warm the encoder up"""
+        t0 = time.time()
+        model_dir = self.model_dir
         ip = os.path.join(model_dir, "model.safetensors.index.json")
         if os.path.exists(ip):
             idx = json.load(open(ip))["weight_map"]
@@ -124,16 +153,17 @@ class VisionEncoder:
         self.whost = w if self.ondemand else None
         self.w = w
         self.pe_w = w["patch_embed.proj.weight"].reshape(self.dim, -1)
-        self.cache = {}  # image digest -> (embeddings on CPU, (t, h, w))
-        # the encoder's launches go through gate() (a context manager; the server sets the engine's driver gate,
-        # Engine.driver_gate): with LAZY module loading a new image shape loads kernels, which must not happen while
-        # the engine's collectives spin on this card. The start-up encode below runs
-        # before the engine exists: no gate needed
-        self.gate = contextlib.nullcontext
-        self.cache_bytes, self.cache_limit = 0, env_int("QE_VISION_CACHE_MB", 2048) << 20
+        self._weights_ready = True
+        print(f"vision: the tower's weights are loaded in {time.time() - t0:.1f}s", flush=True)
         # largest image once: PyTorch's pool then already holds the encoder's peak memory, so a
         # KV cache planned afterwards (engine start) leaves room for it
-        if not self.ondemand:
+        if self.lazy:
+            # the engine is planned already: only the small warm-up (the GPU's cuBLAS handles and the
+            # lazily loaded kernels). The largest-image warm-up exists to reserve device memory for
+            # the KV cache; on the CPU it costs minutes and buys nothing.
+            if self.dev.type == "cuda":
+                self.encode(*self.preprocess(Image.new("RGB", (1344, 768))))
+        elif not self.ondemand:
             side = int(math.sqrt(self.max_pixels))
             self.encode(*self.preprocess(Image.new("RGB", (side, side))))
             if self.dev.type == "cuda":
@@ -143,12 +173,20 @@ class VisionEncoder:
             # back from every later lend (host-backed for good, slower decode), and the first image is not slower
             self.encode(*self.preprocess(Image.new("RGB", (1344, 768))))
 
+    def _ensure_loaded(self):
+        """the tower's weights are read on the first image (QE_VISION_LAZY=1)"""
+        if self._weights_ready:
+            return
+        with self._load_lock:
+            if not self._weights_ready:
+                self._load_weights()
+
     # ------------------------------------------------------------------ on-demand device memory ([q35-vision])
     def need_bytes(self, n):
         """device bytes an encode of n patches takes (ondemand): the small weights + two block buffers + the peak of the
         activations (measured; a margin on top)"""
         wb = 0
-        if self.ondemand:  # (resident: the weights are on the device already)
+        if self.ondemand and self.whost:  # (resident: the weights are on the device already)
             wb = sum(t.numel() for t in self.whost.values()) * 2 + 2 * sum(t.numel() for t in self.hw[0].values()) * 2
         return int(wb + n * self.act_bytes_per_patch + (128 << 20))
 
@@ -224,6 +262,7 @@ class VisionEncoder:
         return e.to(self.dt), row, col
 
     def encode(self, patches, grid):
+        self._ensure_loaded()
         if not self.ondemand:
             return self._encode(patches, grid)
         if self.reserve is not None:
@@ -336,6 +375,7 @@ class VisionEncoder:
         return self.broken_at is not None and time.time() - self.broken_at >= self.retry_s
 
     def encode_safe(self, patches, grid):
+        self._ensure_loaded()
         return self._safe(lambda: self._encode_dev(patches, grid), lambda: self.need_bytes(patches.shape[0]))
 
     def _safe(self, run, need, n=1):
