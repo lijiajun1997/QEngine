@@ -507,7 +507,7 @@ __device__ __forceinline__ void dn2_job(const PfJob* __restrict__ jobs, int job,
         const unsigned dst = (unsigned)__cvta_generic_to_shared(xsc + k * DN2_TT + r);
         // (review2 L3) the 8 scale bytes through L2 only (.cg, 16-byte slot, src-size 8: the rest zero-filled): the row was
         // fp16 activations until k_act_to_q rewrote it in place, so an L1 line of the old bytes must not serve it
-        qe_cp_async_u((unsigned)(dst), (src), 16, (16));
+        qe_cp_async_u((unsigned)(dst), (src), 16, (8));
     }
     qe_cp_async_commit();
     // first step's weights while the activations land

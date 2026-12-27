@@ -860,6 +860,28 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                 static const bool pfsel = env_int("FLASH_ATTN_PFSEL", 1);
                 static const int pfs = env_set("FLASH_ATTN_PFS") ? std::max(1, std::min(8, env_int("FLASH_ATTN_PFS", 2))) : 2;
                 static const int qpf_dbg = env_int("FLASH_QPF_DBG", 0);
+                // [sm75] the pfsel kernels want qpf_smem(lbmax) bytes of dynamic shared memory (about 88 KB). A card
+                // whose opt-in maximum is smaller (Turing: 64 KiB) cannot give that: cudaFuncSetAttribute below would
+                // fail with cudaErrorInvalidValue and the fatal handler would end the process. So the row path (k_qsa_dec
+                // / k_qsa_rowt) takes over there. The limit is the worker card's own (dev_), not the current device's.
+                auto qpf_optin_max = [](int dev) {
+                    static std::atomic<int> cdev{-1};
+                    static std::atomic<int> cmax{0};
+                    if (cdev.load(std::memory_order_relaxed) != dev) {
+                        int v = 0;
+                        CUDA_CHECK(cudaDeviceGetAttribute(&v, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev));
+                        cmax.store(v, std::memory_order_relaxed);
+                        cdev.store(dev, std::memory_order_relaxed);
+                    }
+                    return cmax.load(std::memory_order_relaxed);
+                };
+                const bool qpf_room = qpf_smem(lbmax) <= (size_t)qpf_optin_max(dev_);
+                static bool qpf_logged = false;  // one line per process
+                if (!qpf_room && !qpf_logged) {
+                    qpf_logged = true;
+                    fprintf(stderr, "[flash] rank %d: k_qsa_pfsel wants %zu B of shared memory, the card allows %d B: the QSA prefill attention runs the row path\n",
+                            p_.rank, qpf_smem(lbmax), qpf_optin_max(dev_));
+                }
                 // copy-engine exchanges (FLASH_COMM=ce): FLASH_QPF_CE=1 (default) runs pfsel there too, the q flags waited
                 // for by k_qpf_qwait before the kernel (no spinning pfsel blocks); 0: k_qsa_dec, which gave prompts long
                 // enough for block selection other values over the copy engine than over P2P / host staging (#50).
@@ -869,7 +891,7 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                 // 32K 8,064 vs 8,067 / 8,312 vs 8,270 tok/s, 4 x 12K in shared batches clean)
                 static const bool qpf_ce_on = env_int("FLASH_QPF_CE", 1);
                 const bool ce_x = xstage_ && comm_.xfer == kXferCE;
-                if (pfsel && !pfdec_ && pf_ && sel_on_ && mr > DECM && std::min(pfs, attn_split_) >= 1 && (!ce_x || qpf_ce_on)) {
+                if (pfsel && qpf_room && !pfdec_ && pf_ && sel_on_ && mr > DECM && std::min(pfs, attn_split_) >= 1 && (!ce_x || qpf_ce_on)) {
                     const int S = std::min(pfs, attn_split_);
                     for (int z = 1; z < S; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * XROWS * NQ * (HD + 2);
                     const size_t smem = qpf_smem(lbmax);
@@ -969,7 +991,7 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                 if (S > 1 && mcomb && p_.ngpu == 1 && !pf_ && mr <= DECM) { for (int z = 0; z < 8; z++) mld_[z] = d.o[z]; mls_ = S; }
                 else if (S > 1) k_attn_merge<<<dim3(NQ, mr), HD, 0, st_>>>(d, S, ps);
                 static const bool qcmp = env_int("FLASH_QPF_CMP", 0);
-                if (qcmp && !kv4_ && pf_ && sel_on_ && mr > DECM && attnB_ && S == 1) {  // debug: k_qsa_pfsel shadow vs k_qsa_dec (eager)
+                if (qcmp && qpf_room && !kv4_ && pf_ && sel_on_ && mr > DECM && attnB_ && S == 1) {  // debug: k_qsa_pfsel shadow vs k_qsa_dec (eager)
                     const size_t smem = qpf_smem(lbmax);
                     CUDA_CHECK(cudaFuncSetAttribute(k_qsa_pfsel<true, true>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
                     AttnDst d2{};

@@ -214,12 +214,17 @@ __device__ __forceinline__ void qe_cp_async_u(unsigned smem, const void* gmem, i
     // corresponding wide LD/ST on Turing, not 16 separate byte transactions.
     // Never touch the source of a predicated-off copy (it may be out of range).
     if (n == bytes || n == 0) {
+        // cp.async.cg (16 / 8 bytes) bypasses L1: the source rows are rewritten in place
+        // (k_act_to_q), so an L1 line of the old bytes must not serve them. __ldcg keeps
+        // the L2-only semantics; the 4-byte path is cp.async.ca upstream (L1 is fine there).
         if (bytes == 16) {
-            *reinterpret_cast<uint4*>(d) = n ? *reinterpret_cast<const uint4*>(s) : uint4{};
+            const uint4 v = n ? __ldcg(reinterpret_cast<const uint4*>(s)) : uint4{};
+            *reinterpret_cast<uint4*>(d) = v;
             return;
         }
         if (bytes == 8) {
-            *reinterpret_cast<uint2*>(d) = n ? *reinterpret_cast<const uint2*>(s) : uint2{};
+            const uint2 v = n ? __ldcg(reinterpret_cast<const uint2*>(s)) : uint2{};
+            *reinterpret_cast<uint2*>(d) = v;
             return;
         }
         if (bytes == 4) {
