@@ -1,0 +1,6 @@
+# dsh-qengine-panel bundle patch.
+# The Host half owns the engine process and the panel's HTTP endpoints;
+# the Client half owns the sidebar row and the main panel page.
+- insert:
+    - id: qengine-panel
+      name: 'dsh-qengine-panel'

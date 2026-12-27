@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Local model panel",
+    "description": "Starts, stops and monitors a local QEngine inference server from the Harness sidebar.",
+    "detail": "docs/DETAIL.md"
+  }
+}

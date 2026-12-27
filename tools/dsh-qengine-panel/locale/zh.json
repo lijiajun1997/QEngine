@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "本地模型面板",
+    "description": "在 Harness 侧边栏里启动、停止并监控本地 QEngine 推理服务。",
+    "detail": "docs/DETAIL.md"
+  }
+}

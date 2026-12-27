@@ -1,0 +1,409 @@
+/**
+ * Host half of the QEngine panel bundle.
+ *
+ * Owns the lifecycle of a local QEngine inference server: it starts the engine
+ * as a managed child process, stops it, watches its metrics port, and serves
+ * the panel's JSON over the Harness web server so the Client page can read it
+ * from the same origin.
+ *
+ * The engine itself is the QEngine server (`server/app.py`). The plugin does
+ * not reimplement it: it spawns the same command line the desktop launcher
+ * uses, and it reads the same `/api/stats` endpoint the engine already
+ * exposes on its metrics port.
+ */
+
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { dirname } from 'node:path'
+
+/** The plugin's defaults: the paths and the ports of the local engine. */
+const DEFAULTS = {
+  python: 'E:\\ai\\qe-env\\Scripts\\python.exe',
+  serverScript: 'E:\\ai\\QEngine\\server\\app.py',
+  model: 'E:\\ai\\models\\Qwen4-35B-A3B-INT4-DenseINT4-QEngine',
+  engineLib: 'E:\\ai\\QEngine\\build-rtx2080ti-z7\\qflash_q35.dll',
+  host: '127.0.0.1',
+  port: 8080,
+  metricsPort: 9393,
+  maxCtx: 262144,
+  devices: '0',
+  vision: true,
+  visionCpu: true,
+  pollMs: 2000,
+  readyTimeoutMs: 180000,
+  env: [
+    'FLASH_MAX_SEQS=2',
+    'FLASH_KV=ram',
+    'FLASH_KV_BITS=4',
+    'FLASH_KV_CACHE_BLOCKS=65536',
+    'FLASH_EC_MARGIN_MB=320',
+    'FLASH_KV_RAM_LAZY=1',
+    'FLASH_KV_ARCHIVE_GB=6',
+    'FLASH_PREFIX_GB=0',
+    'FLASH_ARCHIVE_EARLY=0',
+    'FLASH_NGRAM_PIN=0',
+    'FLASH_MTP_CONF=0',
+    'FLASH_MTP_K=3',
+    'FLASH_DFLASH=0',
+    'FLASH_GRAPH_MB=64',
+    'QE_HOST_RESERVE_GB=5',
+    'QE_MEM_MARGIN_GB=4',
+    'QE_VISION_LAZY=1',
+  ],
+}
+
+/** Write a JSON answer. */
+const json = (res, code, body) => {
+  const text = JSON.stringify(body)
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(text),
+    'cache-control': 'no-store',
+  })
+  res.end(text)
+}
+
+/** Read one JSON endpoint, resolving to null when it does not answer. */
+function readJson(url, timeoutMs) {
+  return new Promise((resolvePromise) => {
+    const req = httpRequest(url, { method: 'GET', timeout: timeoutMs }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => {
+        try {
+          resolvePromise(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+        } catch {
+          resolvePromise(null)
+        }
+      })
+    })
+    req.on('timeout', () => { req.destroy(); resolvePromise(null) })
+    req.on('error', () => resolvePromise(null))
+    req.end()
+  })
+}
+
+/** Ask the engine's API whether it serves requests. */
+function readHealth(host, port, timeoutMs) {
+  return new Promise((resolvePromise) => {
+    const req = httpRequest(`http://${host}:${port}/health`, { method: 'GET', timeout: timeoutMs }, (res) => {
+      res.resume()
+      resolvePromise(res.statusCode === 200)
+    })
+    req.on('timeout', () => { req.destroy(); resolvePromise(false) })
+    req.on('error', () => resolvePromise(false))
+    req.end()
+  })
+}
+
+/**
+ * The engine supervisor: one child process, its state, and the last metrics it published.
+ */
+class EngineSupervisor {
+  /** @param ctx - The plugin's Host context. */
+  constructor(ctx, config) {
+    this.ctx = ctx
+    this.config = config
+    /** The running child process, or null. */
+    this.child = null
+    /** The last metrics the engine published, or null. */
+    this.stats = null
+    /** 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' */
+    this.state = 'stopped'
+    /** Why the last start failed, when it did. */
+    this.error = null
+    /** When the engine became ready, as an epoch milliseconds number. */
+    this.startedAt = null
+    /** The poll timer. */
+    this.timer = null
+    /** The tail of the engine's output, newest last. */
+    this.logLines = []
+  }
+
+  /** The argv the engine runs with. */
+  argv() {
+    const c = this.config
+    const argv = [c.python, c.serverScript,
+      '--model', c.model,
+      '--engine-lib', c.engineLib,
+      '--devices', c.devices,
+      '--host', c.host,
+      '--port', String(c.port),
+      '--max-ctx', String(c.maxCtx),
+      '--metrics-port', String(c.metricsPort)]
+    if (c.vision) {
+      argv.push('--vision', '1')
+      if (c.visionCpu) argv.push('--vision-device', 'cpu')
+    }
+    return argv
+  }
+
+  /** The state the panel and the tool read. */
+  snapshot() {
+    return {
+      state: this.state,
+      error: this.error,
+      startedAt: this.startedAt,
+      pid: this.child?.pid ?? null,
+      host: this.config.host,
+      port: this.config.port,
+      metricsPort: this.config.metricsPort,
+      model: this.config.model,
+      log: this.logLines.slice(-40),
+      stats: this.stats,
+    }
+  }
+
+  /** Remember a line of the engine's output. */
+  note(line) {
+    const text = String(line).replace(/\s+$/, '')
+    if (!text) return
+    this.logLines.push(text)
+    if (this.logLines.length > 400) this.logLines.splice(0, this.logLines.length - 400)
+  }
+
+  /** Whether the configuration names a runnable engine. */
+  configured() {
+    const c = this.config
+    if (!c.serverScript || !c.model) return 'the engine paths are not configured'
+    if (!existsSync(c.serverScript)) return `the engine script is missing: ${c.serverScript}`
+    if (!existsSync(c.model)) return `the model directory is missing: ${c.model}`
+    if (c.engineLib && !existsSync(c.engineLib)) return `the engine library is missing: ${c.engineLib}`
+    return null
+  }
+
+  /** Whether the engine already answers on its port, whoever started it. */
+  async alreadyRunning() {
+    return readHealth(this.config.host, this.config.port, 1500)
+  }
+
+  /**
+   * Start the engine.
+   * @returns The state after the call.
+   */
+  async start() {
+    if (this.state === 'starting' || this.state === 'running') return this.snapshot()
+    const problem = this.configured()
+    if (problem) {
+      this.state = 'failed'
+      this.error = problem
+      return this.snapshot()
+    }
+    if (await this.alreadyRunning()) {
+      this.state = 'running'
+      this.error = 'an engine already listens on this port; it was not started again'
+      this.startedAt ??= Date.now()
+      this.beginPolling()
+      return this.snapshot()
+    }
+    this.state = 'starting'
+    this.error = null
+    this.startedAt = null
+    const env = { ...process.env }
+    for (const entry of this.config.env) {
+      const at = String(entry).indexOf('=')
+      if (at > 0) env[String(entry).slice(0, at)] = String(entry).slice(at + 1)
+    }
+    const argv = this.argv()
+    let child
+    try {
+      child = spawn(argv[0], argv.slice(1), {
+        cwd: dirname(this.config.serverScript),
+        env,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      this.state = 'failed'
+      this.error = `the engine did not start: ${error instanceof Error ? error.message : String(error)}`
+      return this.snapshot()
+    }
+    this.child = child
+    child.stdout?.on('data', (chunk) => this.note(chunk.toString()))
+    child.stderr?.on('data', (chunk) => this.note(chunk.toString()))
+    child.on('error', (error) => {
+      this.state = 'failed'
+      this.error = error.message
+    })
+    child.on('exit', (code, signal) => {
+      this.child = null
+      if (this.state !== 'stopping') {
+        this.state = 'failed'
+        this.error = `the engine exited (code ${code}, signal ${signal ?? 'none'})`
+      } else {
+        this.state = 'stopped'
+      }
+      this.stopPolling()
+    })
+    const ready = await this.waitReady()
+    if (!ready) {
+      this.state = 'failed'
+      this.error ??= `the engine did not answer within ${this.config.readyTimeoutMs} ms`
+      return this.snapshot()
+    }
+    this.state = 'running'
+    this.error = null
+    this.startedAt = Date.now()
+    this.beginPolling()
+    return this.snapshot()
+  }
+
+  /** Wait until the engine's health check answers. */
+  async waitReady() {
+    const deadline = Date.now() + this.config.readyTimeoutMs
+    while (Date.now() < deadline) {
+      if (this.state === 'failed') return false
+      if (await readHealth(this.config.host, this.config.port, 2000)) return true
+      await new Promise((r) => setTimeout(r, 1000))
+    }
+    return false
+  }
+
+  /** Stop the engine. */
+  async stop() {
+    if (!this.child) {
+      this.state = 'stopped'
+      this.stopPolling()
+      return this.snapshot()
+    }
+    this.state = 'stopping'
+    const child = this.child
+    child.kill('SIGTERM')
+    const exited = await Promise.race([
+      new Promise((r) => child.once('exit', () => r(true))),
+      new Promise((r) => setTimeout(() => r(false), 8000)),
+    ])
+    if (!exited) child.kill('SIGKILL')
+    this.child = null
+    this.state = 'stopped'
+    this.stopPolling()
+    return this.snapshot()
+  }
+
+  /** Start polling the engine's metrics. */
+  beginPolling() {
+    if (this.timer) return
+    const tick = async () => {
+      const stats = await readJson(`http://${this.config.host}:${this.config.metricsPort}/api/stats`, 6000)
+      if (stats) this.stats = stats
+    }
+    tick()
+    this.timer = setInterval(tick, this.config.pollMs)
+    this.timer.unref?.()
+  }
+
+  /** Stop polling. */
+  stopPolling() {
+    if (!this.timer) return
+    clearInterval(this.timer)
+    this.timer = null
+  }
+}
+
+/**
+ * The services this plugin needs: the web server carries the panel's JSON,
+ * and the tools service carries the agent tool.
+ */
+export const inject = ['webServer', 'tools']
+
+/**
+ * The Host half.
+ * @param ctx - The plugin's Host context.
+ */
+export function apply(ctx) {
+  const supervisor = new EngineSupervisor(ctx, DEFAULTS)
+
+  // The panel's JSON: the state, and the metrics the engine published.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-qengine/status',
+    auth: 'required',
+    handler: (req, res, peer) => {
+      if (peer?.principal.kind !== 'owner') {
+        res.writeHead(403, { 'cache-control': 'no-store' }).end('forbidden')
+        return
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { allow: 'GET, HEAD' }).end()
+        return
+      }
+      json(res, 200, supervisor.snapshot())
+    },
+  }), 'dsh-qengine-panel: the status route')
+
+  // The control route: start, stop, restart.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-qengine/control',
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (peer?.principal.kind !== 'owner') {
+        res.writeHead(403, { 'cache-control': 'no-store' }).end('forbidden')
+        return
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' }).end()
+        return
+      }
+      const action = String(req.headers['x-qengine-action'] ?? 'start')
+      let result
+      if (action === 'stop') result = await supervisor.stop()
+      else if (action === 'restart') { await supervisor.stop(); result = await supervisor.start() }
+      else result = await supervisor.start()
+      json(res, 200, result)
+    },
+  }), 'dsh-qengine-panel: the control route')
+
+  // The agent tool: the same operations, one implementation.
+  ctx.effect(() => ctx.tools.register({
+    name: 'qengine',
+    description: 'Control the local QEngine inference server: start it, stop it, restart it, or read its live status and metrics (speeds, cache hit rate, VRAM, KV cache).',
+    parameters: {
+      action: {
+        type: 'string',
+        enum: ['status', 'start', 'stop', 'restart'],
+        description: 'What to do. "status" reads the state and the metrics; the others change the running engine.',
+        required: true,
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: true,
+        properties: {
+          state: { type: 'string' },
+          error: { type: 'string' },
+          pid: { type: 'number' },
+        },
+      },
+      render: (_args, value) => {
+        const data = value && typeof value === 'object' ? value : {}
+        const lines = [`the engine is ${String(data.state ?? 'unknown')}`]
+        if (data.error) lines.push(`the reason: ${String(data.error)}`)
+        const stats = data.stats
+        if (stats && typeof stats === 'object') {
+          const session = stats.session && typeof stats.session === 'object' ? stats.session : null
+          if (session) {
+            lines.push(`the requests: ${String(session.requests ?? 0)}`)
+            lines.push(`the generated tokens: ${String(session.gen_tokens ?? 0)}`)
+            lines.push(`the uptime: ${String(Math.round(session.uptime_s ?? 0))} s`)
+          }
+        }
+        return [{ type: 'text', text: lines.join('\n') }]
+      },
+    },
+    async execute(args) {
+      const action = args && typeof args === 'object' && typeof args.action === 'string' ? args.action : 'status'
+      if (action === 'stop') return await supervisor.stop()
+      if (action === 'restart') { await supervisor.stop(); return await supervisor.start() }
+      if (action === 'start') return await supervisor.start()
+      return supervisor.snapshot()
+    },
+  }), 'dsh-qengine-panel: the engine tool')
+
+  // The poll belongs to the plugin: unloading it stops the timer.
+  ctx.effect(() => () => {
+    supervisor.stopPolling()
+  }, 'dsh-qengine-panel: the poll cleanup')
+}
