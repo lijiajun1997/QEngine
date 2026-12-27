@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QEngine 监控面板 v2 · Qwen4-35B-A3B INT4 · RTX 2080 Ti</title>
+<style>
+/* ===================== 主题变量 ===================== */
+:root{
+  --bg:#eaedf3; --bgtop:#f4f7fb;
+  --tintbg:rgba(244,247,251,.78);
+  --card:#ffffff; --card2:#f7f9fc; --card3:#eff3f9;
+  --line:#e1e7ef; --line2:#edf1f7;
+  --fg:#0f1726; --fg2:#4d5a6c; --fg3:#8b98a9;
+  --acc:#2563eb; --acc2:#60a5fa; --accs:#e4ecff;
+  --vio:#7c3aed; --vio2:#a78bfa; --vios:#efe9ff;
+  --cy:#0891b2;  --cy2:#22d3ee;  --cys:#dcf4fa;
+  --ok:#059669;  --ok2:#10b981;  --oks:#d7f4e8;
+  --warn:#b45309;--warn2:#f59e0b;--warns:#fcefd5;
+  --bad:#dc2626; --bad2:#f87171; --bads:#fce3e3;
+  --sh:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.05);
+  --sh2:0 10px 30px rgba(16,24,40,.10);
+  --r:11px;
+}
+:root[data-theme="dark"]{
+  --bg:#080b11; --bgtop:#0d121b;
+  --tintbg:rgba(9,13,20,.72);
+  --card:#111621; --card2:#161c27; --card3:#1c2330;
+  --line:#232b39; --line2:#1a212c;
+  --fg:#e7edf7; --fg2:#9aa6b8; --fg3:#63708a;
+  --acc:#5b9bff; --acc2:#7db0ff; --accs:#15233a;
+  --vio:#a78bfa; --vio2:#c4b5fd; --vios:#221c39;
+  --cy:#22d3ee;  --cy2:#67e8f9;  --cys:#0c2a33;
+  --ok:#34d399;  --ok2:#6ee7b7;  --oks:#0e2b22;
+  --warn:#fbbf24;--warn2:#fcd34d;--warns:#2c2410;
+  --bad:#f87171; --bad2:#fca5a5; --bads:#2e1515;
+  --sh:0 1px 2px rgba(0,0,0,.45); --sh2:0 12px 34px rgba(0,0,0,.50);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:linear-gradient(180deg,var(--bgtop) 0%,var(--bg) 420px);
+  color:var(--fg); overflow:hidden;
+  font:12.5px/1.45 "Segoe UI",system-ui,-apple-system,"Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+  font-variant-numeric:tabular-nums; font-feature-settings:"tnum" 1;
+}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}
+::-webkit-scrollbar-thumb:hover{background:var(--fg3)}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ===================== 骨架 ===================== */
+.app{height:100vh;display:flex;flex-direction:column;padding:10px 12px 8px;overflow:auto}
+.grid{
+  display:grid; gap:9px; flex:1 1 auto; min-height:0;
+  grid-template-columns:repeat(12,minmax(0,1fr));
+  grid-template-rows:auto minmax(150px,.92fr) minmax(118px,.54fr) minmax(172px,.82fr) minmax(146px,.72fr);
+  grid-template-areas:
+    "kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi"
+    "spd  spd  spd  cht  cht  cht  cht  cht  cht  cch  cch  cch"
+    "spd  spd  spd  cht  cht  cht  cht  cht  cht  cch  cch  cch"
+    "mem  mem  mem  mem  eng  eng  eng  eng  gpu  gpu  gpu  gpu"
+    "day  day  day  day  day  req  req  req  req  req  req  req";
+}
+.a-kpi{grid-area:kpi} .a-spd{grid-area:spd} .a-cht{grid-area:cht} .a-cch{grid-area:cch}
+.a-mem{grid-area:mem} .a-eng{grid-area:eng} .a-gpu{grid-area:gpu} .a-day{grid-area:day} .a-req{grid-area:req}
+
+/* ===================== 顶栏 ===================== */
+.topbar{display:flex;align-items:center;gap:9px;flex:0 0 auto;
+  padding:6px 10px;margin:0 0 9px;border-radius:10px;
+  background:var(--tintbg);backdrop-filter:blur(12px) saturate(1.25);
+  -webkit-backdrop-filter:blur(12px) saturate(1.25);
+  border:1px solid var(--line);box-shadow:var(--sh)}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.mark{width:29px;height:29px;border-radius:9px;background:linear-gradient(135deg,#3b82f6,#7c3aed);
+  display:grid;place-items:center;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.02em;
+  box-shadow:var(--sh);flex:0 0 auto}
+.brand h1{font-size:13px;font-weight:650;letter-spacing:-.2px;white-space:nowrap}
+.brand h1 span{font-weight:400;color:var(--fg3)}
+.brand .sub{font-size:10px;color:var(--fg3);margin-top:1px;white-space:nowrap}
+.live{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:99px;
+  background:var(--oks);color:var(--ok);font-size:10.5px;font-weight:600;border:1px solid transparent;white-space:nowrap}
+.live .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);animation:bl 2s infinite}
+@keyframes bl{50%{opacity:.25}}
+.live.off{background:var(--bads);color:var(--bad)} .live.off .dot{background:var(--bad);animation:none}
+.spacer{flex:1 1 auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.chip{display:flex;align-items:baseline;gap:5px;font-size:10.5px;color:var(--fg3);
+  background:var(--card);border:1px solid var(--line);padding:3px 8px;border-radius:7px;box-shadow:var(--sh);white-space:nowrap}
+.chip b{font-size:11.5px;font-weight:600;color:var(--fg)}
+.chip .u{font-size:10px}
+.btn{font:inherit;font-size:11px;color:var(--fg2);background:var(--card);border:1px solid var(--line);
+  border-radius:7px;padding:4px 9px;cursor:pointer;box-shadow:var(--sh);transition:.15s;
+  display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.btn:hover{color:var(--fg);border-color:var(--acc2);transform:translateY(-1px)}
+.btn.icon{width:29px;height:27px;padding:0;justify-content:center;font-size:13px}
+.btn.ghost{background:transparent;box-shadow:none;border-color:transparent;color:var(--fg3)}
+.btn.ghost:hover{background:var(--card2)}
+
+/* ===================== 卡片 ===================== */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);
+  padding:9px 11px 10px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.chead{display:flex;align-items:center;gap:7px;flex:0 0 auto;margin-bottom:8px}
+.chead h2{font-size:10px;font-weight:700;color:var(--fg2);letter-spacing:.1em;white-space:nowrap}
+.chead .tint{width:3px;height:11px;border-radius:2px;background:var(--acc);flex:0 0 auto}
+.chead .meta{margin-left:auto;font-size:10px;color:var(--fg3);display:flex;align-items:center;gap:9px;
+  white-space:nowrap;overflow:hidden}
+.chead .meta b{color:var(--fg2);font-weight:600}
+
+/* ===================== KPI 条 ===================== */
+.kpis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;flex:1 1 auto;min-height:0}
+.kpi{background:var(--card2);border:1px solid var(--line2);border-radius:9px;padding:7px 10px 8px;
+  position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2.5px;background:var(--acc)}
+.kpi.v::before{background:var(--vio)} .kpi.o::before{background:var(--ok)}
+.kpi.c::before{background:var(--cy)} .kpi.w::before{background:var(--warn)}
+.kpi.r::before{background:var(--bad)} .kpi.g::before{background:var(--fg3)}
+.kpi .l{font-size:9.5px;color:var(--fg3);letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .n{font-size:20px;font-weight:680;letter-spacing:-.5px;line-height:1.18;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.kpi .n small{font-size:10px;font-weight:500;color:var(--fg3);margin-left:3px;letter-spacing:0}
+.kpi .d{font-size:9.5px;color:var(--fg3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .d b{color:var(--fg2);font-weight:600}
+.kpi .d.good{color:var(--ok)} .kpi .d.bad{color:var(--bad)}
+
+/* ===================== 通用元件 ===================== */
+.rows{display:flex;flex-direction:column;justify-content:center}
+.row{display:flex;align-items:baseline;gap:8px;padding:2.5px 0;border-bottom:1px solid var(--line2)}
+.row:last-child{border-bottom:0}
+.row .l{font-size:10.5px;color:var(--fg2);white-space:nowrap}
+.row .v{margin-left:auto;font-size:12px;font-weight:600;white-space:nowrap}
+.row .v small{font-size:9.5px;font-weight:400;color:var(--fg3);margin-left:2px}
+.row .v.acc{color:var(--acc)} .row .v.vio{color:var(--vio)}
+.row .v.ok{color:var(--ok)} .row .v.bad{color:var(--bad)} .row .v.warn{color:var(--warn)}
+.kv{display:grid;gap:1px 12px}
+.kv .it{display:flex;align-items:baseline;gap:6px;padding:1.5px 0;min-width:0}
+.kv .it .k{font-size:9.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv .it .v{margin-left:auto;font-size:11px;font-weight:600;color:var(--fg);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.kv .it .v small{font-size:9px;font-weight:400;color:var(--fg3);margin-left:2px}
+.kv .it .v.ok{color:var(--ok)} .kv .it .v.bad{color:var(--bad)} .kv .it .v.warn{color:var(--warn)}
+.kv .it .v.dim{color:var(--fg2)}
+.track{height:4px;border-radius:3px;background:var(--line2);overflow:hidden;margin-top:5px}
+.track i{display:block;height:100%;border-radius:3px;background:var(--acc);transition:width .45s cubic-bezier(.4,0,.2,1)}
+.track i.v{background:var(--vio)} .track i.c{background:var(--cy)}
+.track i.w{background:var(--warn)} .track i.o{background:var(--ok)} .track i.r{background:var(--bad)}
+.tag{display:inline-block;padding:1px 6px;border-radius:99px;font-size:9.5px;font-weight:600;line-height:1.5}
+.tag.ok{background:var(--oks);color:var(--ok)} .tag.w{background:var(--warns);color:var(--warn)}
+.tag.b{background:var(--bads);color:var(--bad)} .tag.n{background:var(--card3);color:var(--fg3)}
+.tag.a{background:var(--accs);color:var(--acc)} .tag.v{background:var(--vios);color:var(--vio)}
+.dotc{width:8px;height:8px;border-radius:2.5px;flex:0 0 auto;display:inline-block}
+
+/* ===================== 速度区 ===================== */
+.spdwrap{display:flex;flex-direction:column;gap:7px;flex:1 1 auto;min-height:0}
+.peak{border:1px solid var(--line2);border-radius:9px;padding:6px 9px 7px;position:relative;overflow:hidden}
+.peak.a{background:linear-gradient(180deg,var(--accs),rgba(0,0,0,0) 118%)}
+.peak.b{background:linear-gradient(180deg,var(--vios),rgba(0,0,0,0) 118%)}
+.peak .t{font-size:9.5px;color:var(--fg3);letter-spacing:.06em;display:flex;align-items:center;gap:5px}
+.peak .t .up{color:var(--ok);font-size:9px}
+.peak .v{font-size:27px;font-weight:700;letter-spacing:-1px;line-height:1.06;margin-top:1px}
+.peak.a .v{color:var(--acc)} .peak.b .v{color:var(--vio)}
+.peak .v small{font-size:10px;font-weight:500;color:var(--fg3);margin-left:3px;letter-spacing:0}
+.peak .d{font-size:9.5px;color:var(--fg3);margin-top:3px;display:flex;gap:8px;white-space:nowrap}
+.peak .d b{color:var(--fg2);font-weight:600}
+.live3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.live3 .c{background:var(--card2);border:1px solid var(--line2);border-radius:8px;padding:5px 8px}
+.live3 .c .l{font-size:9px;color:var(--fg3)}
+.live3 .c .v{font-size:14.5px;font-weight:650;letter-spacing:-.3px;line-height:1.2}
+.live3 .c .v small{font-size:9px;font-weight:500;color:var(--fg3);margin-left:2px}
+
+/* ===================== 时序图 ===================== */
+.chartwrap{flex:1 1 auto;min-height:0;min-width:0;display:grid;grid-template-columns:44px minmax(0,1fr);grid-template-rows:1fr 16px;gap:0}
+.yaxis{display:flex;flex-direction:column;padding:10px 6px 8px 0;min-height:0}
+.yaxis span{flex:1 1 0;display:flex;align-items:center;justify-content:flex-end;
+  font-size:9px;color:var(--fg3);white-space:nowrap}
+.plot{position:relative;min-width:0;min-height:0}
+.plot svg{width:100%;height:100%;display:block;overflow:visible}
+.plot .grid{stroke:var(--line2);stroke-width:1;fill:none;vector-effect:non-scaling-stroke}
+.plot .axis{stroke:var(--line);stroke-width:1;fill:none;vector-effect:non-scaling-stroke}
+.plot .area.a{fill:url(#gA)} .plot .area.b{fill:url(#gB)}
+.plot .line.a{stroke:var(--acc)} .plot .line.b{stroke:var(--vio)}
+.plot .line{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.plot .dot.a{fill:var(--acc)} .plot .dot.b{fill:var(--vio)}
+.plot .dot{stroke:var(--card);stroke-width:1.4}
+.plot .txt{fill:var(--fg3);font-size:10px;text-anchor:middle;font-family:inherit}
+.xaxis{grid-column:2;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:0 4px;
+  font-size:9px;color:var(--fg3);align-items:center}
+.xaxis span{text-align:center;white-space:nowrap;overflow:hidden}
+.chartfoot{display:flex;align-items:center;gap:12px;font-size:9.5px;color:var(--fg3);flex:0 0 auto;
+  margin-top:6px;padding-top:6px;border-top:1px solid var(--line2);flex-wrap:wrap}
+.chartfoot .lg{display:inline-flex;align-items:center;gap:5px}
+.chartfoot .lg i{width:12px;height:2.5px;border-radius:2px;display:inline-block}
+.chartfoot .lg b{color:var(--fg2);font-weight:600}
+.chartfoot .sp{flex:1 1 auto}
+
+/* ===================== 环形图 ===================== */
+.donutwrap{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+.donutwrap svg{flex:0 0 auto}
+.donut .ctr{text-anchor:middle;font-size:16px;font-weight:700;fill:var(--fg)}
+.donut .ctr2{text-anchor:middle;font-size:8.5px;fill:var(--fg3)}
+.dlegend{display:flex;flex-direction:column;gap:2.5px;flex:1 1 auto;min-width:0}
+.dlegend .it{display:flex;align-items:center;gap:6px;font-size:10.5px}
+.dlegend .it .n{color:var(--fg2);white-space:nowrap}
+.dlegend .it .v{margin-left:auto;font-weight:600;white-space:nowrap}
+.dlegend .it .p{color:var(--fg3);font-size:9.5px;width:32px;text-align:right;white-space:nowrap}
+
+/* ===================== 堆叠条 ===================== */
+.stack{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line2);flex:0 0 auto}
+.stack i{display:block;height:100%;transition:width .5s cubic-bezier(.4,0,.2,1)}
+.slegend{display:grid;grid-template-columns:1fr 1fr;gap:1px 12px;font-size:9.5px;color:var(--fg3);flex:0 0 auto}
+.slegend span{display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden}
+.slegend i{width:7px;height:7px;border-radius:2px;flex:0 0 auto}
+.slegend b{color:var(--fg2);font-weight:600;margin-left:auto;padding-left:4px}
+
+/* ===================== 表格 ===================== */
+.tw{flex:1 1 auto;min-height:0;overflow:auto;margin:0 -11px;padding:0 11px}
+.tw.tight{margin:0}
+table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;z-index:2;background:var(--card);font-size:9.5px;font-weight:600;color:var(--fg3);
+  text-align:right;padding:0 6px 5px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td{font-size:10.5px;text-align:right;padding:3px 6px;border-bottom:1px solid var(--line2);white-space:nowrap;
+  color:var(--fg)}
+td.muted{color:var(--fg2)}
+td.dim{color:var(--fg3)}
+tbody tr:hover td{background:var(--card2)}
+.mini{display:inline-block;width:34px;height:4px;border-radius:2px;background:var(--line2);
+  vertical-align:middle;margin-right:5px;overflow:hidden}
+.mini i{display:block;height:100%;border-radius:2px;background:var(--acc)}
+.mini i.ok{background:var(--ok)} .mini i.w{background:var(--warn)}
+.today{color:var(--acc);font-weight:600}
+
+/* ===================== 14 天柱状图 ===================== */
+.dbar{display:flex;align-items:flex-end;gap:3px;height:74px;padding:4px 0 0;flex:0 0 auto}
+.dbar .db{flex:1 1 0;display:flex;flex-direction:column;justify-content:flex-end;height:100%;
+  position:relative;min-width:0}
+.dbar .db .col{display:flex;flex-direction:column-reverse;justify-content:flex-start;height:100%;gap:1px}
+.dbar .db i{display:block;width:100%;border-radius:2px 2px 0 0;min-height:1px}
+.dbar .db i.p{background:var(--acc2);opacity:.45}
+.dbar .db i.g{background:var(--vio);opacity:.75}
+.dbar .db.t i.p{opacity:.85} .dbar .db.t i.g{opacity:1}
+.daxis{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:3px;font-size:8.5px;color:var(--fg3);
+  flex:0 0 auto;margin-top:2px}
+.daxis span{text-align:center;white-space:nowrap;overflow:hidden}
+.daxis span.today{color:var(--acc);font-weight:600}
+
+/* ===================== GPU ===================== */
+.gputiles{display:grid;grid-template-columns:1fr 1fr;gap:7px;flex:0 0 auto}
+.gputiles .g{background:var(--card2);border:1px solid var(--line2);border-radius:8px;padding:6px 9px 7px}
+.gputiles .g .l{font-size:9.5px;color:var(--fg3)}
+.gputiles .g .v{font-size:16px;font-weight:650;letter-spacing:-.4px;line-height:1.2}
+.gputiles .g .v small{font-size:9.5px;font-weight:500;color:var(--fg3);margin-left:2px}
+.gputiles .g .v.ok{color:var(--ok)} .gputiles .g .v.warn{color:var(--warn)}
+.gputiles .g .v.bad{color:var(--bad)} .gputiles .g .v.acc{color:var(--acc)}
+
+/* ===================== 底栏 ===================== */
+.statusbar{flex:0 0 auto;display:flex;align-items:center;gap:11px;font-size:9.5px;color:var(--fg3);
+  border-top:1px solid var(--line);padding-top:7px;margin-top:9px;white-space:nowrap;overflow:hidden;flex-wrap:wrap}
+.statusbar .k{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.statusbar code{font:9.5px/1.4 ui-monospace,Consolas,monospace;background:var(--card2);
+  border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:var(--fg2);flex:0 0 auto}
+.statusbar .sp{flex:1 1 auto;min-width:8px}
+.warnx{color:var(--warn);font-weight:600}
+
+/* ===================== 响应式 ===================== */
+@media (max-width:1480px){
+  .grid{grid-template-rows:auto minmax(140px,1.1fr) minmax(110px,.6fr) minmax(170px,.95fr) minmax(140px,.8fr) minmax(150px,.9fr);
+    grid-template-areas:
+      "kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi"
+      "spd  spd  spd  cht  cht  cht  cht  cht  cht  cht  cht  cht"
+      "spd  spd  spd  cht  cht  cht  cht  cht  cht  cht  cht  cht"
+      "cch  cch  cch  cch  eng  eng  eng  eng  gpu  gpu  gpu  gpu"
+      "mem  mem  mem  mem  eng  eng  eng  eng  gpu  gpu  gpu  gpu"
+      "day  day  day  day  day  day  req  req  req  req  req  req";}
+  .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media (max-width:1100px){
+  .grid{grid-template-rows:auto auto auto auto auto auto auto;
+    grid-template-areas:
+      "kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi  kpi"
+      "spd  spd  spd  spd  spd  spd  cht  cht  cht  cht  cht  cht"
+      "spd  spd  spd  spd  spd  spd  cht  cht  cht  cht  cht  cht"
+      "cch  cch  cch  cch  cch  cch  eng  eng  eng  eng  eng  eng"
+      "mem  mem  mem  mem  mem  mem  gpu  gpu  gpu  gpu  gpu  gpu"
+      "day  day  day  day  day  day  day  day  day  day  day  day"
+      "req  req  req  req  req  req  req  req  req  req  req  req";}
+  .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .chips{display:none}
+}
+</style>
+<script>
+/* 首屏前定主题，避免闪烁 */
+(function(){
+  var m=/[?&]theme=(dark|light)/.exec(location.search), t=m?m[1]:null;
+  try{ if(!t) t=localStorage.getItem('qe-theme'); }catch(e){}
+  document.documentElement.dataset.theme=(t==='dark'||t==='light')?t:'light';
+})();
+</script>
+</head>
+<body>
+<div class="app">
+
+  <!-- ================= 顶栏 ================= -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark">QE</div>
+      <div>
+        <h1>Qwen4-35B-A3B <span>INT4 · MoE 35B/3B · QEngine 2.7</span></h1>
+        <div class="sub">RTX 2080 Ti 22GB · sm_75 · 262K ctx · 本地推理</div>
+      </div>
+    </div>
+    <span class="live" id="live"><span class="dot"></span><span id="liveTxt">连接中</span></span>
+    <span class="spacer"></span>
+    <div class="chips">
+      <span class="chip"><span class="u">上下文</span><b id="cCtx">—</b></span>
+      <span class="chip"><span class="u">KV 池</span><b id="cPool">—</b></span>
+      <span class="chip"><span class="u">会话</span><b id="cConv">—</b></span>
+      <span class="chip"><span class="u">峰值</span><b id="cPeak">—</b><span class="u">tok/s</span></span>
+      <span class="chip"><span class="u">运行</span><b id="cUp">—</b></span>
+      <span class="chip" id="cClock">—</span>
+    </div>
+    <button class="btn icon" id="refreshBtn" title="立即刷新" aria-label="立即刷新">⟳</button>
+    <button class="btn icon" id="themeBtn" title="切换深浅主题" aria-label="切换深浅主题">◐</button>
+  </header>
+
+  <!-- ================= 主网格 ================= -->
+  <main class="grid">
+
+    <!-- ---- 今日 KPI ---- -->
+    <section class="card a-kpi">
+      <div class="chead">
+        <span class="tint"></span><h2>今日累计</h2>
+        <div class="meta"><span id="dayLbl">—</span><span>·</span><span>服务端累计 <b id="cSrvReq">—</b> 请求</span></div>
+      </div>
+      <div class="kpis">
+        <div class="kpi">
+          <div class="l">请求 / 错误</div>
+          <div class="n" id="kReq">—</div>
+          <div class="d" id="kReqSub">—</div>
+        </div>
+        <div class="kpi c">
+          <div class="l">Prompt tokens</div>
+          <div class="n" id="kPrompt">—</div>
+          <div class="d" id="kPromptSub">—</div>
+        </div>
+        <div class="kpi o">
+          <div class="l">缓存命中率</div>
+          <div class="n" id="kHit">—</div>
+          <div class="d" id="kHitSub">—</div>
+        </div>
+        <div class="kpi v">
+          <div class="l">Prefill tokens</div>
+          <div class="n" id="kPrefill">—</div>
+          <div class="d" id="kPrefillSub">—</div>
+        </div>
+        <div class="kpi">
+          <div class="l">生成 tokens</div>
+          <div class="n" id="kGen">—</div>
+          <div class="d" id="kGenSub">—</div>
+        </div>
+        <div class="kpi w">
+          <div class="l">图片 / image token</div>
+          <div class="n" id="kImg">—</div>
+          <div class="d" id="kImgSub">—</div>
+        </div>
+        <div class="kpi g">
+          <div class="l">GPU 能耗</div>
+          <div class="n" id="kEnergy">—</div>
+          <div class="d" id="kEnergySub">—</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---- 速度区 ---- -->
+    <section class="card a-spd">
+      <div class="chead">
+        <span class="tint"></span><h2>吞吐速度</h2>
+        <div class="meta" id="spdMeta">—</div>
+      </div>
+      <div class="spdwrap">
+        <div class="peak a">
+          <div class="t">PREFILL 峰值 <span class="up">▲</span></div>
+          <div class="v" id="pMax">—<small>tok/s</small></div>
+          <div class="track"><i id="pMaxBar" style="width:0"></i></div>
+          <div class="d"><span>平均 <b id="pAvg">—</b></span><span>占峰 <b id="pRatio">—</b></span></div>
+        </div>
+        <div class="peak b">
+          <div class="t">DECODE 峰值 <span class="up">▲</span></div>
+          <div class="v" id="dMax">—<small>tok/s</small></div>
+          <div class="track"><i class="v" id="dMaxBar" style="width:0"></i></div>
+          <div class="d"><span>平均 <b id="dAvg">—</b></span><span>占峰 <b id="dRatio">—</b></span></div>
+        </div>
+        <div class="live3">
+          <div class="c"><div class="l">实时 1s</div><div class="v" id="l1">—</div></div>
+          <div class="c"><div class="l">实时 10s</div><div class="v" id="l10">—</div></div>
+          <div class="c"><div class="l">实时 60s</div><div class="v" id="l60">—</div></div>
+        </div>
+        <div class="rows">
+          <div class="row"><span class="l">单步耗时</span><span class="v" id="stepMs">—</span></div>
+          <div class="row"><span class="l">每步 token</span><span class="v" id="tps">—</span></div>
+          <div class="row"><span class="l">记录峰值 / 最大并发</span><span class="v" id="recPeak">—</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---- 时序图 ---- -->
+    <section class="card a-cht">
+      <div class="chead">
+        <span class="tint" style="background:var(--acc)"></span><h2>吞吐时序</h2>
+        <div class="meta">
+          <span class="lg" style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:2.5px;border-radius:2px;background:var(--acc);display:inline-block"></i>prefill</span>
+          <span class="lg" style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:2.5px;border-radius:2px;background:var(--vio);display:inline-block"></i>decode</span>
+          <span id="chtMeta">—</span>
+        </div>
+      </div>
+      <div class="chartwrap">
+        <div class="yaxis" id="yAxis"></div>
+        <div class="plot" id="plot">
+          <svg id="tsvg" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="gA" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--acc)" stop-opacity=".32"/>
+                <stop offset="100%" stop-color="var(--acc)" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="gB" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--vio)" stop-opacity=".26"/>
+                <stop offset="100%" stop-color="var(--vio)" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <path class="grid" id="tgrid" d=""></path>
+            <path class="area a" id="taPre" d=""></path>
+            <path class="area b" id="taDec" d=""></path>
+            <path class="line a" id="tlPre" d=""></path>
+            <path class="line b" id="tlDec" d=""></path>
+            <circle class="dot a" id="dotPre" r="3" cx="-9" cy="-9"></circle>
+            <circle class="dot b" id="dotDec" r="3" cx="-9" cy="-9"></circle>
+            <text class="txt" id="emptyTxt" x="50%" y="50%" style="display:none">暂无采样数据</text>
+          </svg>
+        </div>
+        <div class="xaxis" id="xAxis"></div>
+      </div>
+      <div class="chartfoot">
+        <span class="lg"><i style="background:var(--acc)"></i>窗口峰值 prefill <b id="winPre">—</b></span>
+        <span class="lg"><i style="background:var(--vio)"></i>窗口峰值 decode <b id="winDec">—</b></span>
+        <span class="sp"></span>
+        <span id="chtFoot">—</span>
+      </div>
+    </section>
+
+    <!-- ---- 缓存来源 ---- -->
+    <section class="card a-cch">
+      <div class="chead">
+        <span class="tint" style="background:var(--cy)"></span><h2>缓存命中来源</h2>
+        <div class="meta" id="cchMeta">—</div>
+      </div>
+      <div class="donutwrap">
+        <svg width="112" height="112" viewBox="0 0 112 112" class="donut">
+          <circle cx="56" cy="56" r="45" fill="none" stroke="var(--line2)" stroke-width="13"></circle>
+          <g id="donut" transform="rotate(-90 56 56)"></g>
+          <text class="ctr" x="56" y="54" id="donutVal">—</text>
+          <text class="ctr2" x="56" y="68" id="donutSub">命中率</text>
+        </svg>
+        <div class="dlegend" id="cacheLegend"></div>
+      </div>
+      <div class="rows" style="margin-top:8px">
+        <div class="row"><span class="l">缓存 token</span><span class="v acc" id="cCached">—</span></div>
+        <div class="row"><span class="l">未命中 token</span><span class="v" id="cMiss">—</span></div>
+        <div class="row"><span class="l">今日 prompt / 请求</span><span class="v" id="cPrompt">—</span></div>
+        <div class="row"><span class="l">归档 cache（服务器）</span><span class="v" id="cArch">—</span></div>
+      </div>
+    </section>
+
+    <!-- ---- 主机内存 ---- -->
+    <section class="card a-mem">
+      <div class="chead">
+        <span class="tint" style="background:var(--warn)"></span><h2>主机内存分解</h2>
+        <div class="meta" id="memMeta">—</div>
+      </div>
+      <div class="stack" id="memStack"></div>
+      <div class="slegend" id="memLegend" style="margin-top:6px"></div>
+      <div class="tw" style="margin-top:7px">
+        <div class="kv" id="memKv" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+      </div>
+    </section>
+
+    <!-- ---- 引擎内部 ---- -->
+    <section class="card a-eng">
+      <div class="chead">
+        <span class="tint" style="background:var(--vio)"></span><h2>引擎内部状态</h2>
+        <div class="meta" id="engMeta">—</div>
+      </div>
+      <div class="tw tight">
+        <div class="kv" id="engKv" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+      </div>
+    </section>
+
+    <!-- ---- GPU ---- -->
+    <section class="card a-gpu">
+      <div class="chead">
+        <span class="tint" style="background:var(--ok)"></span><h2>GPU 状态</h2>
+        <div class="meta" id="gpuMeta">—</div>
+      </div>
+      <div class="gputiles">
+        <div class="g">
+          <div class="l">计算利用率</div>
+          <div class="v" id="gpuUtil">—</div>
+          <div class="track"><i id="gpuUtilBar" style="width:0"></i></div>
+        </div>
+        <div class="g">
+          <div class="l">显存占用</div>
+          <div class="v" id="gpuMem">—</div>
+          <div class="track"><i class="v" id="gpuMemBar" style="width:0"></i></div>
+        </div>
+        <div class="g">
+          <div class="l">核心温度</div>
+          <div class="v" id="gpuTemp">—</div>
+          <div class="track"><i class="w" id="gpuTempBar" style="width:0"></i></div>
+        </div>
+        <div class="g">
+          <div class="l">功耗</div>
+          <div class="v" id="gpuPower">—</div>
+          <div class="track"><i class="c" id="gpuPowerBar" style="width:0"></i></div>
+        </div>
+      </div>
+      <div class="rows" style="margin-top:7px">
+        <div class="row"><span class="l">核心频率</span><span class="v" id="gpuClock">—</span></div>
+        <div class="row"><span class="l">显存总量 / 剩余</span><span class="v" id="gpuMemTotal">—</span></div>
+        <div class="row"><span class="l">引擎读取带宽</span><span class="v" id="gpuRead">—</span></div>
+      </div>
+    </section>
+
+    <!-- ---- 14 天 ---- -->
+    <section class="card a-day">
+      <div class="chead">
+        <span class="tint" style="background:var(--acc2)"></span><h2>近 14 天</h2>
+        <div class="meta" id="dayMeta">—</div>
+      </div>
+      <div class="dbar" id="dayBars"></div>
+      <div class="daxis" id="dayAxis"></div>
+      <div class="tw" style="margin-top:6px">
+        <table>
+          <thead><tr>
+            <th>日期</th><th>请求</th><th>错误</th><th>Prompt</th><th>缓存</th>
+            <th>命中</th><th>生成</th><th>解码均速</th><th>解码峰速</th><th>预填充均速</th>
+          </tr></thead>
+          <tbody id="dayRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ---- 最近请求 ---- -->
+    <section class="card a-req">
+      <div class="chead">
+        <span class="tint"></span><h2>最近请求</h2>
+        <div class="meta"><span id="reqMeta">—</span></div>
+      </div>
+      <div class="tw">
+        <table>
+          <thead><tr>
+            <th>时间</th><th>来源</th><th>Prompt</th><th>Cached</th><th>命中率</th>
+            <th>生成</th><th>Decode</th><th>Prefill</th><th>状态</th>
+          </tr></thead>
+          <tbody id="reqRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ================= 底栏 ================= -->
+  <footer class="statusbar">
+    <span class="k">API <code>http://127.0.0.1:8080/v1</code></span>
+    <span class="k">面板 <code>http://127.0.0.1:9394</code></span>
+    <span class="k">模型 <code>qwen4-35b-a3b-qengine-int4</code></span>
+    <span class="k" id="memWarn"></span>
+    <span class="sp"></span>
+    <span class="k" id="lastUpd">—</span>
+    <span class="k">每 2 秒刷新 · 单次请求 <code>/api/dashboard</code> · 无外部依赖</span>
+    <button class="btn ghost" id="stopBtn" style="color:var(--bad)">停止引擎</button>
+  </footer>
+</div>
+
+<script>
+"use strict";
+/* ===================== 工具函数 ===================== */
+const $ = id => document.getElementById(id);
+const isNum = n => typeof n === 'number' && isFinite(n);
+const nf   = n => isNum(n) ? Math.round(n).toLocaleString('en-US') : '—';
+const nf1  = n => isNum(n) ? n.toFixed(1) : '—';
+const nf2  = n => isNum(n) ? n.toFixed(2) : '—';
+const compact = n => {
+  if (!isNum(n)) return '—';
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n/1e9).toFixed(2)+'B';
+  if (a >= 1e6) return (n/1e6).toFixed(2)+'M';
+  if (a >= 1e3) return (n/1e3).toFixed(1)+'K';
+  return String(Math.round(n));
+};
+const ratio = (a,b) => (isNum(a) && isNum(b) && b > 0) ? a/b*100 : 0;
+const dur = s => {
+  if (!isNum(s)) return '—';
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = Math.floor(s%60);
+  return (h ? h+'时' : '') + (m ? m+'分' : '') + x+'秒';
+};
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* 数组/字符串统一成可读文本 */
+const list = v => v == null ? '—' : (Array.isArray(v) ? (v.length ? v.join('、') : '—') : String(v));
+const GiB = b => isNum(b) ? (b/1073741824).toFixed(1) : '—';
+const MiB = b => isNum(b) ? Math.round(b/1048576).toLocaleString('en-US') : '—';
+const hhmmss = t => isNum(t) ? new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false}) : '—';
+
+/* 只在内容变化时写 DOM，避免每 2 秒重建 */
+const _html = {}, _text = {};
+function setHTML(id, html){ if (_html[id] !== html){ _html[id] = html; $(id).innerHTML = html; } }
+function setText(id, v){ const s = String(v); if (_text[id] !== s){ _text[id] = s; $(id).textContent = s; } }
+function setAttr(el, k, v){ const s = String(v); if (el.getAttribute(k) !== s) el.setAttribute(k, s); }
+function setStyle(id, prop, v){ const el = $(id); if (el.style[prop] !== v) el.style[prop] = v; }
+
+/* ===================== 主题 ===================== */
+const THEME_KEY = 'qe-theme';
+function applyTheme(t, save){
+  document.documentElement.dataset.theme = t;
+  $('themeBtn').textContent = t === 'light' ? '◐' : '◑';
+  $('themeBtn').title = t === 'light' ? '切换到深色主题' : '切换到浅色主题';
+  if (save){ try{ localStorage.setItem(THEME_KEY, t); }catch(e){} }
+}
+applyTheme(document.documentElement.dataset.theme || 'light', false);
+$('themeBtn').addEventListener('click', () => {
+  const cur = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(cur, true);
+});
+$('refreshBtn').addEventListener('click', () => tick());
+$('stopBtn').addEventListener('click', () => {
+  if (!confirm('停止引擎并退出启动器？')) return;
+  fetch('/api/stop',{method:'POST'}).catch(()=>{});
+  document.body.innerHTML = '<div style="padding:44px;color:#8b98a9;font:14px system-ui">引擎已停止。</div>';
+});
+
+/* ===================== 顶部信息 ===================== */
+function renderHeader(d){
+  const s = d.server || {}, rec = d.records || {};
+  setText('dayLbl', d.day || '—');
+  setText('cCtx', nf(s.max_context));
+  setText('cPool', compact(s.pool_tokens));
+  setText('cConv', nf(s.conversations));
+  setText('cPeak', nf(rec.peak_tok_s));
+  setText('cUp', d.uptime_text || dur(s.uptime_s));
+  setText('cSrvReq', nf(s.requests));
+  setText('cClock', new Date().toLocaleTimeString('zh-CN',{hour12:false}));
+}
+
+/* ===================== KPI ===================== */
+function renderKpis(d){
+  const t = d.today || {};
+  const hit = ratio(t.cached_tokens, t.prompt_tokens);
+  const pAvg = t.prefill_s ? t.prefill_tokens/t.prefill_s : 0;
+  const dAvg = t.decode_s ? t.gen_tokens/t.decode_s : 0;
+
+  setHTML('kReq', nf(t.requests) + (t.errors ? ' <small style="color:var(--bad)">/ '+nf(t.errors)+'</small>' : ''));
+  setHTML('kReqSub', t.errors
+    ? '<span class="bad">'+nf(t.errors)+' 次错误 · 错误率 '+ratio(t.errors,t.requests).toFixed(1)+'%</span>'
+    : '<span class="good">无错误 · 成功率 100%</span>');
+  setText('kPrompt', nf(t.prompt_tokens));
+  setHTML('kPromptSub', '缓存 <b>'+nf(t.cached_tokens)+'</b> · 占 '+hit.toFixed(1)+'%');
+  setHTML('kHit', hit.toFixed(1)+'<small>%</small>');
+  setHTML('kHitSub', '<b>'+nf(t.cached_tokens)+'</b> / '+nf(t.prompt_tokens)+' tokens');
+  setText('kPrefill', nf(t.prefill_tokens));
+  setHTML('kPrefillSub', '均 <b>'+nf(pAvg)+'</b> · 峰 <b>'+nf(t.max_prefill_tok_s)+'</b> tok/s');
+  setText('kGen', nf(t.gen_tokens));
+  setHTML('kGenSub', '均 <b>'+nf(dAvg)+'</b> · 峰 <b>'+nf(t.max_decode_tok_s)+'</b> tok/s');
+  setText('kImg', nf(t.images));
+  setHTML('kImgSub', 'image token <b>'+nf(d.image_tokens)+'</b>');
+  const kwh = isNum(t.energy_j) ? t.energy_j/3.6e6 : null;
+  setHTML('kEnergy', kwh == null ? '—' : kwh.toFixed(3)+'<small>kWh</small>');
+  setHTML('kEnergySub', isNum(t.energy_j)
+    ? '≈ '+nf(Math.round(t.energy_j/1000))+' MJ · 今日累计'
+    : '—');
+}
+
+/* ===================== 速度区 ===================== */
+function renderSpeed(d){
+  const t = d.today || {}, live = d.live || {}, s = d.server || {}, rec = d.records || {};
+  const pAvg = t.prefill_s ? t.prefill_tokens/t.prefill_s : 0;
+  const dAvg = t.decode_s ? t.gen_tokens/t.decode_s : 0;
+  const pMax = t.max_prefill_tok_s || 0, dMax = t.max_decode_tok_s || 0;
+
+  setHTML('pMax', nf(pMax)+'<small>tok/s</small>');
+  setHTML('dMax', nf(dMax)+'<small>tok/s</small>');
+  setHTML('pAvg', nf(pAvg)+' tok/s');
+  setHTML('dAvg', nf(dAvg)+' tok/s');
+  setStyle('pMaxBar','width', (pMax ? Math.min(100, 100*pAvg/pMax) : 0)+'%');
+  setStyle('dMaxBar','width', (dMax ? Math.min(100, 100*dAvg/dMax) : 0)+'%');
+  setText('pRatio', pMax ? (100*pAvg/pMax).toFixed(0)+'%' : '—');
+  setText('dRatio', dMax ? (100*dAvg/dMax).toFixed(0)+'%' : '—');
+
+  setHTML('l1', nf(live.tok_s_1)+'<small>t/s</small>');
+  setHTML('l10', nf(live.tok_s_10)+'<small>t/s</small>');
+  setHTML('l60', nf(live.tok_s_60)+'<small>t/s</small>');
+  setHTML('stepMs', isNum(live.step_ms) ? nf1(live.step_ms)+' ms' : '—');
+  setHTML('tps', nf(live.tokens_per_step != null ? live.tokens_per_step : s.tokens_per_step)+' <small>tok/step</small>');
+  setHTML('recPeak', nf(rec.peak_tok_s)+' <small>tok/s · '+nf(rec.max_agents)+' 并发</small>');
+  setText('spdMeta', '今日均 '+nf(pAvg)+' / '+nf(dAvg)+' tok/s');
+}
+
+/* ===================== 时序图 ===================== */
+let lastHist = [];
+function niceCeil(v){
+  if (!isNum(v) || v <= 0) return 100;   // idle: a sensible floor, not 10
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const n = v/p;
+  let m = 1;
+  if (n > 5) m = 10; else if (n > 2) m = 5; else if (n > 1) m = 2;
+  return Math.ceil(v/(m*p))*(m*p);
+}
+function drawChart(hist){
+  const wrap = $('plot'), svg = $('tsvg');
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  if (!w || !h) return;
+  svg.setAttribute('viewBox', '0 0 '+w+' '+h);
+  const padT = 10, padB = 8, padX = 4;
+  const H = h - padT - padB, X0 = padX, X1 = w - padX;
+  const d = (hist || []).slice(-300);
+
+  if (!d.length){
+    setAttr($('tlPre'),'d',''); setAttr($('tlDec'),'d','');
+    setAttr($('taPre'),'d',''); setAttr($('taDec'),'d','');
+    setAttr($('tgrid'),'d','');
+    setAttr($('dotPre'),'cx','-9'); setAttr($('dotDec'),'cx','-9');
+    setStyle('emptyTxt','display','');
+    setHTML('yAxis',''); setHTML('xAxis','');
+    return;
+  }
+  $('emptyTxt').style.display = 'none';
+
+  let mx = 0, mxPre = 0, mxDec = 0;
+  for (const p of d){
+    const pre = p.pre || 0, dec = p.dec || 0;
+    if (pre > mxPre) mxPre = pre;
+    if (dec > mxDec) mxDec = dec;
+    if (pre > mx) mx = pre;
+    if (dec > mx) mx = dec;
+  }
+  const maxV = niceCeil(mx);
+  const n = d.length;
+  const px = i => X0 + (n === 1 ? 0 : (i/(n-1))*(X1-X0));
+  const py = v => padT + (1 - (v || 0)/maxV)*H;
+
+  let pre = '', dec = '';
+  for (let i = 0; i < n; i++){
+    const x = px(i).toFixed(1);
+    pre += (i ? 'L' : 'M') + x + ',' + py(d[i].pre).toFixed(1) + ' ';
+    dec += (i ? 'L' : 'M') + x + ',' + py(d[i].dec).toFixed(1) + ' ';
+  }
+  const base = (padT + H).toFixed(1);
+  setAttr($('tlPre'),'d',pre);
+  setAttr($('tlDec'),'d',dec);
+  setAttr($('taPre'),'d',pre + ' L'+X1.toFixed(1)+','+base+' L'+X0.toFixed(1)+','+base+' Z');
+  setAttr($('taDec'),'d',dec + ' L'+X1.toFixed(1)+','+base+' L'+X0.toFixed(1)+','+base+' Z');
+
+  const last = d[n-1];
+  setAttr($('dotPre'),'cx',px(n-1).toFixed(1)); setAttr($('dotPre'),'cy',py(last.pre).toFixed(1));
+  setAttr($('dotDec'),'cx',px(n-1).toFixed(1)); setAttr($('dotDec'),'cy',py(last.dec).toFixed(1));
+
+  /* 网格线：5 横 5 竖，与两侧刻度一一对齐 */
+  let g = '';
+  for (let i = 0; i < 5; i++){
+    const y = (padT + ((i+0.5)/5)*H).toFixed(1);
+    g += 'M0,'+y+' H'+X1.toFixed(1);
+  }
+  for (let i = 0; i < 5; i++){
+    const x = (X0 + ((i+0.5)/5)*(X1-X0)).toFixed(1);
+    g += 'M'+x+','+padT+' V'+base;
+  }
+  setAttr($('tgrid'),'d',g);
+
+  const yl = [];
+  for (let i = 0; i < 5; i++) yl.push('<span>'+compact(maxV*(1-(i+0.5)/5))+'</span>');
+  setHTML('yAxis', yl.join(''));
+
+  const xl = [];
+  for (let i = 0; i < 5; i++){
+    const idx = Math.round(((i+0.5)/5)*(n-1));
+    xl.push('<span>'+hhmmss(d[idx] ? d[idx].t : null)+'</span>');
+  }
+  setHTML('xAxis', xl.join(''));
+
+  setHTML('winPre', nf(mxPre)+' tok/s');
+  setHTML('winDec', nf(mxDec)+' tok/s');
+  setText('chtMeta', n+' 秒窗口 · 0–'+nf(maxV)+' tok/s');
+  setHTML('chtFoot', '活动 '+(last.active||0)+' · 排队 '+(last.queued||0)+' · 功耗 '+(last.power||0)+' W');
+}
+
+/* ===================== 缓存来源环形图 ===================== */
+function renderCache(d){
+  const cs = d.cache_src || {}, t = d.today || {}, s = d.server || {};
+  const parts = [
+    {k:'live',        n:'显存命中', c:'var(--acc)'},
+    {k:'archive',     n:'归档回源', c:'var(--vio)'},
+    {k:'other slot',  n:'其他座位', c:'var(--cy)'},
+    {k:'none',        n:'未命中',   c:'var(--fg3)'}
+  ];
+  let tot = 0;
+  parts.forEach(p => tot += (cs[p.k] || 0));
+  const hit = tot - (cs.none || 0);
+  const rate = ratio(hit, tot);
+
+  const R = 45, C = 2*Math.PI*R;
+  let off = 0, html = '';
+  parts.forEach(p => {
+    const v = cs[p.k] || 0;
+    if (!v) return;
+    const len = (v/tot)*C;
+    html += '<circle r="'+R+'" cx="56" cy="56" fill="none" stroke="'+p.c+'" stroke-width="13" '+
+            'stroke-dasharray="'+len.toFixed(2)+' '+(C-len).toFixed(2)+'" stroke-dashoffset="'+(-off).toFixed(2)+'"/>';
+    off += len;
+  });
+  setHTML('donut', html);
+  setHTML('donutVal', tot ? rate.toFixed(0)+'%' : '—');
+  setText('donutSub', tot ? '命中率' : '暂无采样');
+
+  setHTML('cacheLegend', parts.map(p => {
+    const v = cs[p.k] || 0;
+    return '<div class="it"><i class="dotc" style="background:'+p.c+'"></i><span class="n">'+p.n+
+           '</span><span class="v">'+nf(v)+'</span><span class="p">'+(tot ? (100*v/tot).toFixed(0) : 0)+'%</span></div>';
+  }).join(''));
+
+  setText('cchMeta', tot ? nf(tot)+' 次采样' : '暂无采样');
+  setText('cCached', nf(t.cached_tokens));
+  setText('cMiss', nf(Math.max(0, (t.prompt_tokens || 0) - (t.cached_tokens || 0))));
+  setHTML('cPrompt', nf(t.prompt_tokens)+' <small>/ '+nf(t.requests)+' 次</small>');
+  setHTML('cArch', nf1(s.archive_mb)+' <small>MB</small>');
+}
+
+/* ===================== 主机内存 ===================== */
+function renderMemory(d){
+  const hm = d.host_memory || {};
+  const total = hm.mem_total_gb || 0;
+  const avail = hm.mem_available_gb || 0;
+  const segs = [
+    ['专家权重',   hm.experts_gb        || 0, 'var(--vio)'],
+    ['n-gram 表',  hm.ngram_gb          || 0, 'var(--cy)'],
+    ['KV 池',      hm.kv_ram_gb         || 0, 'var(--acc)'],
+    ['引擎缓冲',   hm.engine_buffers_gb || 0, 'var(--warn)'],
+    ['服务基线',   hm.server_base_gb    || 0, 'var(--fg3)'],
+    ['系统保留',   hm.reserve_gb        || 0, 'var(--bad)']
+  ];
+  // the parts overlap (the page cache is counted twice), so the bar is scaled to the
+  // real used amount; the legend shows the real value of every part
+  const raw = segs.reduce((a,s) => a + s[1], 0);
+  const used = Math.max(0, total - avail);
+  const k = raw > 0 ? used / raw : 0;
+  segs.push(['可用', avail, 'var(--ok)']);
+  const sum = used + avail || 1;
+
+  setHTML('memStack', segs.map(s => {
+    const w = s[0] === '可用' ? s[1] : s[1] * k;
+    return '<i style="width:'+(100*w/sum).toFixed(2)+'%;background:'+s[2]+
+           '" title="'+s[0]+' '+s[1].toFixed(1)+' GB"></i>';
+  }).join(''));
+  setHTML('memLegend', segs.map(s =>
+    '<span><i style="background:'+s[2]+'"></i>'+s[0]+' <b>'+s[1].toFixed(1)+'G</b></span>').join(''));
+  setText('memMeta', nf1(used)+' / '+nf1(total)+' GB 已用 · 可用 '+nf1(avail)+' GB');
+
+  const kv = [
+    ['已用', nf1(used)+' GB', ''],
+    ['系统可用', nf1(hm.mem_available_gb)+' GB', ''],
+    ['安全余量', nf1(hm.free_above_margin_gb)+' GB', ''],
+    ['KV RAM', nf(hm.kv_ram_tokens)+' tok', ''],
+    ['归档', nf1(hm.archive_gb)+' GB', ''],
+    ['前缀', nf1(hm.prefix_gb)+' GB', ''],
+    ['启动固定', nf1(hm.pinned_at_start_gb)+' GB', ''],
+    ['ngram 页缓存', nf1(hm.ngram_page_cache_gb)+' GB', ''],
+    ['专家估算', nf1(hm.experts_gb_estimate)+' GB', ''],
+    ['ngram 已固定', hm.ngram_pinned ? '是' : '否', hm.ngram_pinned ? 'warn' : 'dim'],
+    ['压力', list(hm.pressure), 'dim'],
+    ['已缩减', hm.reduced ? '是' : '否', hm.reduced ? 'bad' : 'dim'],
+    ['原因', list(hm.why), 'dim'],
+    ['警告', list(hm.warnings), hm.warnings ? 'warn' : 'dim']
+  ];
+  setHTML('memKv', kv.map(i =>
+    '<div class="it"><span class="k">'+i[0]+'</span><span class="v '+(i[2]||'')+'">'+i[1]+'</span></div>').join(''));
+
+  const warn = hm.warnings ? (' · '+list(hm.warnings)) : '';
+  setHTML('memWarn', hm.reduced ? '<span class="warnx">内存已缩减</span>' + warn : warn);
+}
+
+/* ===================== 引擎内部 ===================== */
+function renderEngine(d){
+  const s = d.server || {}, rec = d.records || {}, e = d.engine_extra || {};
+  const sc = d.sched || {}, lg = d.loop_guard || {}, dr = d.drops || {}, th = d.thinking || {};
+  const guardRecent = Array.isArray(lg.recent) ? lg.recent.length : lg.recent;
+  const events = Array.isArray(e.events) ? e.events.length : e.events;
+
+  const kv = [
+    ['座位', nf(e.slots), ''],
+    ['动态座位', e.slots_dynamic && e.slots_dynamic.dynamic ? '是（max '+nf(e.slots_dynamic.max)+'）' : '否',
+      e.slots_dynamic && e.slots_dynamic.dynamic ? 'warn' : 'dim'],
+    ['池页面', nf(e.pool_pages), ''],
+    ['KV 池 token', nf(s.pool_tokens), ''],
+    ['KV RAM token', nf((d.host_memory||{}).kv_ram_tokens), ''],
+    ['暂停', e.paused ? '是' : '否', e.paused ? 'bad' : 'dim'],
+    ['会话数', nf(s.conversations), ''],
+    ['最长上下文', nf(rec.longest_context), ''],
+    ['上下文上限', nf(s.max_context), ''],
+    ['解码步', nf(d.steps), ''],
+    ['序列步', nf(d.seq_steps), ''],
+    ['图片 token', nf(d.image_tokens), ''],
+    ['调度暂停', nf(sc.pauses), ''],
+    ['调度回填', nf(sc.backfills), ''],
+    ['护栏触发', nf(lg.triggers), lg.triggers ? 'warn' : 'dim'],
+    ['护栏回合', nf(lg.turns), ''],
+    ['护栏最近', nf(guardRecent), ''],
+    ['丢弃请求', nf(dr.requests), dr.requests ? 'warn' : 'dim'],
+    ['丢弃回合', nf(dr.turns), dr.turns ? 'warn' : 'dim'],
+    ['丢弃记录', nf(dr.logged), ''],
+    ['丢弃会话', nf(dr.conversations), ''],
+    ['思考预算请求', nf(th.requests_with_budget), ''],
+    ['强制预算', nf(th.forced_budget), ''],
+    ['读取带宽', nf1(e.read_tok_s)+' tok/s', ''],
+    ['引擎事件', nf(events), ''],
+    ['峰值速度', nf(rec.peak_tok_s)+' tok/s', ''],
+    ['最大并发', nf(rec.max_agents), ''],
+    ['归档', nf1(s.archive_mb)+' MB', ''],
+    ['每步 token', nf(s.tokens_per_step), '']
+  ];
+  setHTML('engKv', kv.map(i =>
+    '<div class="it"><span class="k">'+i[0]+'</span><span class="v '+(i[2]||'')+'">'+i[1]+'</span></div>').join(''));
+  setText('engMeta', '座位 '+nf(e.slots)+' · 运行 '+(d.uptime_text || dur(s.uptime_s)));
+}
+
+/* ===================== GPU ===================== */
+function renderGpu(d){
+  const g = (d.gpus || [])[0] || {}, e = d.engine_extra || {};
+  const util = g.util || 0;
+  const memU = g.mem || 0, memT = g.mem_total || 0;
+  const temp = g.temp || 0, power = g.power || 0, limit = g.limit || 0;
+
+  setHTML('gpuUtil', nf(util)+'<small>%</small>');
+  setStyle('gpuUtilBar','width', Math.min(100, util)+'%');
+  setHTML('gpuMem', GiB(memU)+'<small> / '+GiB(memT)+' GB</small>');
+  setStyle('gpuMemBar','width', (memT ? Math.min(100, 100*memU/memT) : 0)+'%');
+  setHTML('gpuTemp', nf(temp)+'<small>°C</small>');
+  setStyle('gpuTempBar','width', Math.min(100, temp)+'%');
+  const pw = $('gpuTemp'); pw.className = 'v ' + (temp >= 82 ? 'bad' : (temp >= 70 ? 'warn' : ''));
+  setHTML('gpuPower', nf(power)+'<small> / '+nf(limit)+' W</small>');
+  setStyle('gpuPowerBar','width', (limit ? Math.min(100, 100*power/limit) : 0)+'%');
+  const pwv = $('gpuPower'); pwv.className = 'v ' + (limit && power/limit > 0.9 ? 'warn' : '');
+  setHTML('gpuClock', nf(g.clock)+' <small>MHz</small>');
+  setHTML('gpuMemTotal', GiB(memT)+' <small>GB · 剩 '+GiB(Math.max(0, memT-memU))+' GB</small>');
+  setHTML('gpuRead', isNum(e.read_tok_s) ? nf1(e.read_tok_s)+' <small>tok/s</small>' : '—');
+  setText('gpuMeta', 'GPU 0 · '+nf(util)+'% · '+nf(g.clock)+' MHz');
+}
+
+/* ===================== 近 14 天 ===================== */
+function renderDays(d){
+  const days = d.days || [], all = d.all_days || {};
+  const rows = days.map(k => ({k, x: all[k] || {}}));
+  let maxTok = 1;
+  rows.forEach(r => {
+    const v = (r.x.prompt_tokens || 0) + (r.x.gen_tokens || 0);
+    if (v > maxTok) maxTok = v;
+  });
+
+  setHTML('dayBars', rows.map(r => {
+    const p = r.x.prompt_tokens || 0, g = r.x.gen_tokens || 0;
+    const hp = (100*p/maxTok).toFixed(2), hg = (100*g/maxTok).toFixed(2);
+    const isT = r.k === d.day;
+    return '<div class="db'+(isT?' t':'')+'" title="'+r.k+' · prompt '+nf(p)+' · 生成 '+nf(g)+'">'+
+           '<div class="col"><i class="p" style="height:'+hp+'%"></i><i class="g" style="height:'+hg+'%"></i></div>'+
+           '</div>';
+  }).join(''));
+  setHTML('dayAxis', rows.map(r => '<span class="'+(r.k===d.day?'today':'')+'">'+
+    String(r.k).slice(5).replace('-','/')+'</span>').join(''));
+  $('dayAxis').style.setProperty('--n', String(rows.length));
+
+  setHTML('dayRows', rows.map(r => {
+    const x = r.x, isT = r.k === d.day;
+    const h = ratio(x.cached_tokens, x.prompt_tokens);
+    const dAvg = x.decode_s ? x.gen_tokens/x.decode_s : 0;
+    const pAvg = x.prefill_s ? x.prefill_tokens/x.prefill_s : 0;
+    const cls = h >= 80 ? 'ok' : (h >= 40 ? 'w' : 'n');
+    return '<tr>'+
+      '<td class="'+(isT?'today':'muted')+'">'+(isT?'● ':'')+r.k+'</td>'+
+      '<td>'+nf(x.requests)+'</td>'+
+      '<td class="'+(x.errors ? '' : 'dim')+'">'+(x.errors ? '<span class="tag b">'+nf(x.errors)+'</span>' : '0')+'</td>'+
+      '<td><span class="mini"><i style="width:'+Math.round(100*(x.prompt_tokens||0)/maxTok)+'%"></i></span>'+nf(x.prompt_tokens)+'</td>'+
+      '<td>'+nf(x.cached_tokens)+'</td>'+
+      '<td><span class="tag '+cls+'">'+h.toFixed(0)+'%</span></td>'+
+      '<td>'+nf(x.gen_tokens)+'</td>'+
+      '<td>'+nf(dAvg)+'</td>'+
+      '<td class="'+(x.max_decode_tok_s ? '' : 'dim')+'">'+nf(x.max_decode_tok_s)+'</td>'+
+      '<td>'+nf(pAvg)+'</td></tr>';
+  }).join(''));
+  setText('dayMeta', rows.length+' 天 · 峰值 '+compact(maxTok)+' tok');
+}
+
+/* ===================== 最近请求 ===================== */
+function renderRequests(d){
+  const rec = (d.recent || []).slice().sort((a,b) => (b.t||0)-(a.t||0));
+  setText('reqMeta', rec.length+' 条 · 最近 5 分钟');
+  if (!rec.length){
+    setHTML('reqRows', '<tr><td colspan="9" style="text-align:center;color:var(--fg3);padding:16px 0">暂无请求记录（服务端保留最近 5 分钟）</td></tr>');
+    return;
+  }
+  setHTML('reqRows', rec.map(r => {
+    const h = ratio(r.cached, r.prompt);
+    const cls = h >= 80 ? 'ok' : (h >= 40 ? 'w' : 'n');
+    const err = r.error
+      ? '<span class="tag b">'+esc(String(r.error).slice(0,20))+'</span>'
+      : '<span class="tag ok">ok</span>';
+    return '<tr>'+
+      '<td class="muted">'+hhmmss(r.t)+'</td>'+
+      '<td class="muted" title="'+esc(r.label)+'">'+esc(String(r.label || '—').slice(0,18))+'</td>'+
+      '<td>'+nf(r.prompt)+'</td>'+
+      '<td>'+nf(r.cached)+'</td>'+
+      '<td><span class="tag '+cls+'">'+h.toFixed(0)+'%</span></td>'+
+      '<td>'+nf(r.gen)+'</td>'+
+      '<td>'+nf(r.tps)+'</td>'+
+      '<td>'+nf(r.prefill_tps)+'</td>'+
+      '<td>'+err+'</td></tr>';
+  }).join(''));
+}
+
+/* ===================== 主循环 ===================== */
+let lastHistKey = '';
+function render(d){
+  renderHeader(d);
+  renderKpis(d);
+  renderSpeed(d);
+  renderCache(d);
+  renderMemory(d);
+  renderEngine(d);
+  renderGpu(d);
+  renderDays(d);
+  renderRequests(d);
+  /* 图表：仅在数据变化时重画路径 */
+  const h = d.history || [];
+  const key = h.length + ':' + (h.length ? h[h.length-1].t : 0);
+  if (key !== lastHistKey){ lastHistKey = key; lastHist = h; drawChart(h); }
+  else if (h.length){ drawChart(lastHist); }
+}
+
+let fail = 0;
+async function tick(){
+  try{
+    const res = await fetch('/api/dashboard', {cache:'no-store'});
+    const d = await res.json();
+    render(d);
+    fail = 0;
+    $('live').className = 'live';
+    setText('liveTxt','运行中');
+    setText('lastUpd','更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false}));
+  }catch(e){
+    fail++;
+    $('live').className = 'live off';
+    setText('liveTxt', fail > 2 ? '连接断开' : '重试中');
+    setText('lastUpd','连接失败（'+fail+'）');
+  }
+}
+/* 窗口尺寸变化时重画图表（仅此一次事件，不参与轮询） */
+let rzTimer = null;
+window.addEventListener('resize', () => {
+  if (rzTimer) clearTimeout(rzTimer);
+  rzTimer = setTimeout(() => { drawChart(lastHist); }, 120);
+});
+
+tick();
+setInterval(tick, 2000);
+
+/* 布局自测：/?debug=1 时把测量结果写进标题栏（窗口标题是唯一的外部可见出口） */
+if (/[?&]debug=1/.test(location.search)) {
+  setTimeout(() => {
+    const de = document.documentElement, vw = innerWidth;
+    const bad = [];
+    document.querySelectorAll('.app *').forEach(e => {
+      const r = e.getBoundingClientRect();
+      if (r.right > vw + 2) bad.push(e.tagName + '.' + String(e.className).slice(0, 18) +
+                                    ' w=' + Math.round(r.width) + ' r=' + Math.round(r.right));
+    });
+    const g = document.querySelector('.grid'), k = document.querySelector('.kpis');
+    document.title = 'vw=' + vw + ' dpr=' + devicePixelRatio +
+      ' doc=' + de.scrollWidth + '/' + de.clientWidth +
+      ' grid=' + (g ? g.offsetWidth + '/' + g.scrollWidth : '-') +
+      ' kpis=' + (k ? k.offsetWidth + '/' + k.scrollWidth : '-') +
+      ' cols=' + (g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : '-') +
+      ' over=' + bad.length + ':' + bad.slice(0, 4).join(' | ');
+  }, 3500);
+}
+</script>
+</body>
+</html>

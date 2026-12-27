@@ -1,0 +1,39 @@
+{
+  "server": {
+    "python": "E:\\ai\\qe-env\\Scripts\\python.exe",
+    "app": "E:\\ai\\QEngine\\server\\app.py",
+    "model": "E:\\ai\\models\\Qwen4-35B-A3B-INT4-DenseINT4-QEngine",
+    "engine_lib": "E:\\ai\\QEngine\\build-rtx2080ti-z7\\qflash_q35.dll",
+    "host": "127.0.0.1",
+    "port": 8080,
+    "metrics_port": 9393,
+    "max_ctx": 262144,
+    "devices": "0",
+    "vision": true
+  },
+  "env": {
+    "FLASH_MAX_SEQS": "2",
+    "FLASH_KV": "ram",
+    "FLASH_KV_BITS": "4",
+    "FLASH_KV_CACHE_BLOCKS": "65536",
+    "FLASH_EC_MARGIN_MB": "320",
+    "FLASH_KV_RAM_LAZY": "1",
+    "FLASH_KV_ARCHIVE_GB": "6",
+    "FLASH_PREFIX_GB": "0",
+    "FLASH_ARCHIVE_EARLY": "0",
+    "QE_MEM_MARGIN_GB": "4",
+    "FLASH_NGRAM_PIN": "0",
+    "FLASH_MTP_CONF": "0",
+    "FLASH_MTP_K": "3",
+    "FLASH_DFLASH": "0",
+    "FLASH_GRAPH_MB": "64",
+    "QE_HOST_RESERVE_GB": "5",
+    "QE_VISION_LAZY": "1"
+  },
+  "dashboard": {
+    "host": "127.0.0.1",
+    "port": 9394,
+    "open": true
+  },
+  "poll_seconds": 2.0
+}
