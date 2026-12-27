@@ -288,6 +288,9 @@ class EngineSupervisor {
    * The panel then shows it as running (and marks it as external), so the
    * user never sees an error for an engine that is already up.
    *
+   * The first metrics read is awaited, so the panel's first paint already
+   * carries the numbers instead of an empty set of cards.
+   *
    * @returns Whether an engine was found.
    */
   async adopt() {
@@ -297,6 +300,8 @@ class EngineSupervisor {
     this.error = null
     this.startedAt = null
     this.beginPolling()
+    const stats = await readJson(`http://${this.config.host}:${this.config.metricsPort}/api/stats`, 4000)
+    if (stats) this.stats = stats
     return true
   }
 
