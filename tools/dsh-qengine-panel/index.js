@@ -34,6 +34,7 @@ const DEFAULTS = {
   readyTimeoutMs: 180000,
   dailyStats: 'E:\\ai\\daily_stats.json',
   startTiming: 'E:\\ai\\launcher_timing.json',
+  cudaBin: 'E:\\ai\\cuda-12.9.1\\bin',
   env: [
     'FLASH_MAX_SEQS=2',
     'FLASH_KV=ram',
@@ -52,6 +53,9 @@ const DEFAULTS = {
     'QE_HOST_RESERVE_GB=5',
     'QE_MEM_MARGIN_GB=4',
     'QE_VISION_LAZY=1',
+    // the engine writes its stages to stdout; without this the pipe buffers
+    // them and the panel's progress bar stands still
+    'PYTHONUNBUFFERED=1',
   ],
 }
 
@@ -418,6 +422,10 @@ class EngineSupervisor {
     for (const entry of this.config.env) {
       const at = String(entry).indexOf('=')
       if (at > 0) env[String(entry).slice(0, at)] = String(entry).slice(at + 1)
+    }
+    // the CUDA runtime lives in its own directory: the engine loads it by name
+    if (this.config.cudaBin) {
+      env.PATH = `${this.config.cudaBin};${env.PATH ?? ''}`
     }
     const argv = this.argv()
     let child
