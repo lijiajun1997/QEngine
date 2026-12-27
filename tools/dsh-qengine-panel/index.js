@@ -33,6 +33,7 @@ const DEFAULTS = {
   pollMs: 2000,
   readyTimeoutMs: 180000,
   dailyStats: 'E:\\ai\\daily_stats.json',
+  startTiming: 'E:\\ai\\launcher_timing.json',
   env: [
     'FLASH_MAX_SEQS=2',
     'FLASH_KV=ram',
@@ -53,6 +54,34 @@ const DEFAULTS = {
     'QE_VISION_LAZY=1',
   ],
 }
+
+/**
+ * The stages the engine walks through while it loads.
+ *
+ * Each stage names a line the engine prints, the percentage it accounts for
+ * and the label the panel shows. The order is the order of the output.
+ */
+const STAGES = [
+  { key: '==== qengine server start', pct: 2, name: '服务器启动' },
+  { key: 'model qwen4-35b-a3b', pct: 5, name: '识别模型与引擎' },
+  { key: 'vision encoder on', pct: 7, name: '准备视觉编码器' },
+  { key: 'tensors mapped', pct: 11, name: '映射张量权重' },
+  { key: 'host memory the cards may map', pct: 15, name: '规划主机内存预算' },
+  { key: 'expert tiers', pct: 21, name: '规划专家分层' },
+  { key: 'host -> card link', pct: 27, name: '测量主机到显卡带宽' },
+  { key: 'cards: GPU0', pct: 33, name: '识别显卡与算力' },
+  { key: 'parallel mode', pct: 37, name: '选择并行模式' },
+  { key: 'KV in RAM', pct: 50, name: '规划 KV 缓存与显存' },
+  { key: 'GPU0 group load', pct: 64, name: '加载专家分组' },
+  { key: 'GPU0: weights', pct: 80, name: '加载权重到显存' },
+  { key: 'weights loaded', pct: 86, name: '权重就绪' },
+  { key: 'n-gram table INT8 mapped', pct: 93, name: '映射 n-gram 表' },
+  { key: 'page cache paged out', pct: 97, name: '回收暂存页缓存' },
+  { key: 'ready, context', pct: 100, name: '引擎就绪' },
+]
+
+/** How long the engine is expected to take, when there is no sample yet. */
+const DEFAULT_START_SECONDS = 32
 
 /** Write a JSON answer. */
 const json = (res, code, body) => {
@@ -96,6 +125,30 @@ function readHealth(host, port, timeoutMs) {
     req.on('error', () => resolvePromise(false))
     req.end()
   })
+}
+
+/**
+ * The expected startup time.
+ *
+ * The desktop launcher keeps the times it measured in a small file. The
+ * plugin reads it so the progress bar moves at the speed the machine really
+ * takes; without a sample the bar uses the default.
+ *
+ * @param path - The launcher's timing file.
+ * @returns The seconds the engine is expected to take.
+ */
+function readStartSeconds(path) {
+  try {
+    if (!existsSync(path)) return DEFAULT_START_SECONDS
+    const parsed = JSON.parse(readFileSync(path, 'utf8'))
+    const samples = Array.isArray(parsed?.samples) ? parsed.samples : []
+    const values = samples.filter((value) => typeof value === 'number' && value > 0).sort((a, b) => a - b)
+    if (!values.length) return DEFAULT_START_SECONDS
+    const middle = values[Math.floor(values.length / 2)]
+    return Math.round(middle * 10) / 10
+  } catch {
+    return DEFAULT_START_SECONDS
+  }
 }
 
 /**
@@ -186,6 +239,8 @@ class EngineSupervisor {
   constructor(ctx, config) {
     this.ctx = ctx
     this.config = config
+    /** How long the engine is expected to take, from the launcher's samples. */
+    this.config.startSeconds = readStartSeconds(config.startTiming)
     /** The running child process, or null. */
     this.child = null
     /** The last metrics the engine published, or null. */
@@ -239,6 +294,42 @@ class EngineSupervisor {
     return this.snapshot()
   }
 
+  /**
+   * The startup progress, read from the engine's own output.
+   *
+   * The engine prints one line per stage; the panel turns those lines into a
+   * progress bar and a checklist. The bar also advances with the clock, so it
+   * moves even while the engine is quiet between two stages.
+   *
+   * @returns The progress: the percentage, the stage it is on, the stages and
+   *   the ones the engine already printed.
+   */
+  progress() {
+    const text = this.logLines.join('\n')
+    const reached = []
+    let current = null
+    for (const stage of STAGES) {
+      if (text.includes(stage.key)) {
+        reached.push(stage.name)
+        current = stage
+      }
+    }
+    // the bar moves with the clock, and a stage that printed pulls it forward
+    const elapsed = this.startedAt ? (Date.now() - this.startedAt) / 1000 : 0
+    const estimate = this.config.startSeconds || DEFAULT_START_SECONDS
+    const timed = Math.min(99, (elapsed / Math.max(estimate, 1)) * 100)
+    const actual = current ? current.pct : 0
+    const pct = Math.max(timed, actual)
+    return {
+      pct: Math.round(Math.min(100, pct)),
+      stage: current ? current.name : null,
+      stages: STAGES.map((stage) => ({ name: stage.name, pct: stage.pct })),
+      reached,
+      elapsed: Math.round(elapsed * 10) / 10,
+      estimate,
+    }
+  }
+
   /** The state the panel and the tool read. */
   snapshot() {
     return {
@@ -255,6 +346,7 @@ class EngineSupervisor {
       log: this.logLines.slice(-40),
       stats: this.stats,
       days: readDailyStats(this.config.dailyStats),
+      progress: this.progress(),
     }
   }
 

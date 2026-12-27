@@ -13,6 +13,7 @@ its output, and it carries the **Start**, **Stop** and **Restart** controls.
 |---|---|
 | the sidebar row | opens the panel page; the row's id is the page's key |
 | the page | ten cards: the state, today's totals, the speed, the cache sources, the host memory, the engine internals, the GPU, the last 14 days, the last requests and the engine log |
+| the startup | a progress bar, the current stage and a checklist of the sixteen stages the engine walks through while it loads |
 | the controls | start, stop, restart — the Host supervises the engine as a managed child process |
 | the agent tool | `qengine` with the actions `status`, `start`, `stop`, `restart` |
 
@@ -62,6 +63,16 @@ The supervisor:
   `taskkill` ends it with its children);
 - **notices** an engine that disappears: the poll falls back to the health endpoint and
   the panel says *stopped* instead of showing the last numbers as if they were live.
+
+While the engine loads, the panel shows a **startup card** instead of the metric
+cards: a progress bar, the elapsed and the expected time, the stage the engine is on
+and the sixteen stages as a checklist. The stages are read from the engine's own
+output — the plugin matches the lines the engine prints — and the bar also advances
+with the clock, so it moves even while the engine is quiet between two stages. The
+expected time comes from the launcher's timing file (`launcher_timing.json`), so the
+bar moves at the speed this machine really takes.
+
+The metric cards come back when the engine is ready.
 
 The agent tool and the panel's buttons call the same three methods, so their behaviour
 and their failures match.

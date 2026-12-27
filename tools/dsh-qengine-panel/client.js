@@ -28,6 +28,19 @@ window.__ModuleLoader__.load({
     /** The sidebar row's id and the main panel's key: one value for both. */
     const PANEL_ID = 'qengine'
 
+    /**
+     * The four places a prompt's tokens can come from.
+     *
+     * The order is the order of the bar: the biggest source comes first, the
+     * misses last. The names come from the dictionary.
+     */
+    const SOURCES = [
+      { key: 'live', tone: 'brand', label: 'liveHit' },
+      { key: 'archive', tone: 'warn', label: 'archiveHit' },
+      { key: 'other slot', tone: 'violet', label: 'otherSlot' },
+      { key: 'none', tone: 'muted', label: 'miss' },
+    ]
+
     const zh = {
       nav: '本地模型',
       title: '本地模型运行状态',
@@ -96,6 +109,9 @@ window.__ModuleLoader__.load({
       gen2: '生成',
       status: '状态',
       log: '引擎日志',
+      starting: '正在启动引擎',
+      stageNow: '当前阶段',
+      stageWaiting: '等待引擎输出…',
       slots: '座位',
       poolTokens: 'KV 池 token',
       longestContext: '最长上下文',
@@ -192,6 +208,9 @@ window.__ModuleLoader__.load({
       gen2: 'Generated',
       status: 'Status',
       log: 'Engine log',
+      starting: 'Starting the engine',
+      stageNow: 'Current stage',
+      stageWaiting: 'Waiting for the engine output…',
       slots: 'Slots',
       poolTokens: 'KV pool tokens',
       longestContext: 'Longest context',
@@ -395,6 +414,10 @@ window.__ModuleLoader__.load({
       const recent = Array.isArray(stats?.recent) ? stats.recent : []
       const days = Array.isArray(status?.days) ? status.days : []
       const cacheSrc = session?.cache_src && typeof session.cache_src === 'object' ? session.cache_src : null
+      const progress = status?.progress && typeof status.progress === 'object' ? status.progress : null
+      const starting = state === 'starting'
+      // while the engine loads, the metric cards have nothing to show
+      const metricRow = starting ? 'QEP_row QEP_rowHidden' : 'QEP_row'
 
       const promptTokens = session?.prompt_tokens ?? 0
       const cachedTokens = session?.cached_tokens ?? 0
@@ -463,6 +486,31 @@ window.__ModuleLoader__.load({
         failure ? h('div', { className: 'QEP_alert' }, failure) : null,
         status?.error ? h('div', { className: 'QEP_alert' }, String(status.error)) : null,
 
+        // ── the startup progress: the bar, the stage and the checklist
+        starting ? h('div', { className: 'QEP_card QEP_cardBoot' },
+          h('div', { className: 'QEP_bootHead' },
+            h('div', { className: 'QEP_bootTitle' },
+              h('span', { className: 'QEP_bootSpinner' }),
+              h('span', null, t('starting'))),
+            h('div', { className: 'QEP_bootNumbers' },
+              h('span', { className: 'QEP_bootPct' }, `${progress?.pct ?? 0}%`),
+              h('span', { className: 'QEP_bootElapsed' },
+                `${progress?.elapsed ?? 0} / ${progress?.estimate ?? 0} s`))),
+          h('div', { className: 'QEP_bar QEP_barBoot' },
+            h('div', { className: 'QEP_barFill QEP_barFillBoot', style: { width: `${progress?.pct ?? 0}%` } })),
+          h('div', { className: 'QEP_bootStage' },
+            progress?.stage ? `${t('stageNow')}: ${progress.stage}` : t('stageWaiting')),
+          h('div', { className: 'QEP_steps' },
+            (progress?.stages ?? []).map((stage) => {
+              const done = (progress?.reached ?? []).includes(stage.name)
+              return h('div', {
+                key: stage.name,
+                className: `QEP_step${done ? ' QEP_stepDone' : ''}`,
+              },
+                h('span', { className: 'QEP_stepIcon' }, done ? '✓' : ''),
+                h('span', { className: 'QEP_stepName' }, stage.name))
+            }))) : null,
+
         // ── the state and today's totals
         h('div', { className: 'QEP_row' },
           Card({ title: t('state'), className: 'QEP_cardState' },
@@ -474,7 +522,7 @@ window.__ModuleLoader__.load({
               Fact({ label: t('pid'), value: status?.pid ? String(status.pid) : (status?.externalPid ? String(status.externalPid) : '—') }),
               Fact({ label: t('uptime'), value: humanSeconds(session?.uptime_s) }))),
 
-          Card({ title: t('today') },
+          Card({ title: t('today'), className: starting ? 'QEP_cardHidden' : '' },
             Facts({},
               Fact({ label: t('requests'), value: `${humanNumber(session?.requests)} / ${humanNumber(session?.errors)}` }),
               Fact({ label: t('prompt'), value: humanNumber(promptTokens) }),
@@ -485,7 +533,7 @@ window.__ModuleLoader__.load({
               Fact({ label: t('energy'), value: session ? `${(session.energy_j / 3.6e6).toFixed(3)} kWh` : '—' }),
               Fact({ label: t('global'), value: global ? `${humanNumber(global.requests)} req` : '—' }))),
 
-          Card({ title: t('speed') },
+          Card({ title: t('speed'), className: starting ? 'QEP_cardHidden' : '' },
             h('div', { className: 'QEP_cardTitle' }, t('prefillPeak')),
             h('div', { className: 'QEP_big' },
               humanNumber(records?.peak_tok_s),
@@ -498,27 +546,31 @@ window.__ModuleLoader__.load({
               Fact({ label: t('recordPeak'), value: `${humanNumber(records?.peak_tok_s)} tok/s · ${humanNumber(records?.max_agents)} 并发` })))),
 
         // ── the cache sources and the host memory
-        h('div', { className: 'QEP_row' },
+        h('div', { className: metricRow },
           Card({ title: t('sources') },
-            h('div', { className: 'QEP_donut' },
-              h('div', {
-                className: 'QEP_donutRing',
-                style: {
-                  background: `conic-gradient(var(--dsw-alias-brand-primary) 0 ${(srcShare('live') * 100).toFixed(1)}%,`
-                    + `var(--dsw-alias-state-warn-primary) ${(srcShare('live') * 100).toFixed(1)}% ${((srcShare('live') + srcShare('archive')) * 100).toFixed(1)}%,`
-                    + `var(--dsw-alias-state-info-primary, #3b82f6) ${((srcShare('live') + srcShare('archive')) * 100).toFixed(1)}% ${((srcShare('live') + srcShare('archive') + srcShare('other slot')) * 100).toFixed(1)}%,`
-                    + `var(--dsw-alias-border-l2) ${((srcShare('live') + srcShare('archive') + srcShare('other slot')) * 100).toFixed(1)}% 100%)`,
-                },
-              },
-                h('div', { className: 'QEP_donutHole' },
-                  h('span', { className: 'QEP_donutValue' }, srcTotal > 0 ? `${((srcShare('live')) * 100).toFixed(0)}%` : '—')),
-                  h('span', { className: 'QEP_donutLabel' }, 'live'))),
+            h('div', { className: 'QEP_stackHead' },
+              h('span', { className: 'QEP_stackLabel' }, t('cacheHit')),
+              h('span', { className: 'QEP_stackValue' }, humanPercent(hitRate))),
+            // one bar, four segments: the share of every source
+            h('div', { className: 'QEP_stack' },
+              srcTotal > 0
+                ? SOURCES.map((source) => h('div', {
+                    key: source.key,
+                    className: `QEP_seg QEP_seg_${source.tone}`,
+                    style: { width: `${(srcShare(source.key) * 100).toFixed(2)}%` },
+                    title: `${t(source.label)}: ${humanNumber(cacheSrc?.[source.key] ?? 0)} (${humanPercent(srcShare(source.key), 1)})`,
+                  }))
+                : h('div', { className: 'QEP_seg QEP_seg_empty', style: { width: '100%' } })),
+            // the legend: a colour, the name, the count, the share and a bar
+            h('div', { className: 'QEP_legend' },
+              SOURCES.map((source) => h('div', { key: source.key, className: 'QEP_legendRow' },
+                h('span', { className: `QEP_dot QEP_dot_${source.tone}` }),
+                h('span', { className: 'QEP_legendName' }, t(source.label)),
+                h('span', { className: 'QEP_legendValue' }, humanNumber(cacheSrc?.[source.key] ?? 0)),
+                h('span', { className: 'QEP_legendShare' }, humanPercent(srcShare(source.key), 1))))),
             Facts({},
-              Fact({ label: t('liveHit'), value: `${humanNumber(cacheSrc?.live ?? 0)} (${humanPercent(srcShare('live'), 0)})` }),
-              Fact({ label: t('archiveHit'), value: `${humanNumber(cacheSrc?.archive ?? 0)} (${humanPercent(srcShare('archive'), 0)})` }),
-              Fact({ label: t('otherSlot'), value: `${humanNumber(cacheSrc?.['other slot'] ?? 0)} (${humanPercent(srcShare('other slot'), 0)})` }),
-              Fact({ label: t('miss'), value: `${humanNumber(cacheSrc?.none ?? 0)} (${humanPercent(srcShare('none'), 0)})` }),
-              Fact({ label: t('hitTokens'), value: humanNumber(cachedTokens) }))),
+              Fact({ label: t('hitTokens'), value: humanNumber(cachedTokens) }),
+              Fact({ label: t('prompt'), value: humanNumber(promptTokens) }))),
 
           Card({ title: t('memory') },
             Bar({
@@ -541,7 +593,7 @@ window.__ModuleLoader__.load({
               hostMem?.reduced ? Fact({ label: t('memoryPressure'), value: hostMem.why ? hostMem.why.slice(0, 60) : 'reduced', title: hostMem.why }) : null))),
 
         // ── the engine internals and the GPU
-        h('div', { className: 'QEP_row' },
+        h('div', { className: metricRow },
           Card({ title: t('internals') },
             internals.length
               ? Facts({}, internals.map(([label, value], index) => h(React.Fragment, { key: index },
@@ -561,7 +613,7 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'QEP_note' }, t('stateStopped')))),
 
         // ── the last 14 days and the last requests
-        h('div', { className: 'QEP_row' },
+        h('div', { className: metricRow },
           Card({ title: t('days') },
             days.length
               ? h('table', { className: 'QEP_table' },
@@ -669,12 +721,57 @@ window.__ModuleLoader__.load({
 .QEP_toneBg_ok{background:var(--dsw-alias-state-success-primary);}
 .QEP_toneBg_warn{background:var(--dsw-alias-state-warn-primary);}
 .QEP_toneBg_error{background:var(--dsw-alias-state-error-primary);}
-.QEP_donut{display:flex;justify-content:center;padding:4px 0 8px;}
-.QEP_donutRing{width:104px;height:104px;border-radius:50%;display:flex;align-items:center;justify-content:center;}
-.QEP_donutHole{width:66px;height:66px;border-radius:50%;background:var(--dsw-alias-bg-layer-1);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;}
-.QEP_donutValue{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;}
-.QEP_donutLabel{font-size:10px;color:var(--dsw-alias-label-secondary);}
+/* the cache sources: one bar, four segments, and a legend */
+.QEP_stackHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
+.QEP_stackLabel{font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+.QEP_stackValue{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;}
+.QEP_stack{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--dsw-alias-bg-layer-2);}
+.QEP_seg{height:100%;min-width:0;transition:width .35s ease;}
+.QEP_seg:first-child{border-radius:5px 0 0 5px;}
+.QEP_seg:last-child{border-radius:0 5px 5px 0;}
+.QEP_seg_brand{background:var(--dsw-alias-brand-primary);}
+.QEP_seg_warn{background:var(--dsw-alias-state-warn-primary);}
+.QEP_seg_violet{background:#7c5cd6;}
+.QEP_seg_muted{background:var(--dsw-alias-border-l2);}
+.QEP_seg_empty{background:var(--dsw-alias-bg-layer-2);}
+.QEP_legend{display:flex;flex-direction:column;gap:5px;margin-top:2px;}
+.QEP_legendRow{display:grid;grid-template-columns:8px 1fr auto 52px;align-items:center;gap:8px;font-size:11.5px;}
+.QEP_dot{width:8px;height:8px;border-radius:2px;display:block;}
+.QEP_dot_brand{background:var(--dsw-alias-brand-primary);}
+.QEP_dot_warn{background:var(--dsw-alias-state-warn-primary);}
+.QEP_dot_violet{background:#7c5cd6;}
+.QEP_dot_muted{background:var(--dsw-alias-border-l2);}
+.QEP_legendName{color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.QEP_legendValue{font-variant-numeric:tabular-nums;}
+.QEP_legendShare{text-align:right;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);}
+/* the startup progress */
+.QEP_rowHidden{display:none;}
+.QEP_cardHidden{display:none;}
+.QEP_cardState{max-width:460px;}
+.QEP_cardBoot{gap:11px;}
+.QEP_bootHead{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.QEP_bootTitle{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;}
+.QEP_bootSpinner{width:12px;height:12px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);
+  border-top-color:var(--dsw-alias-brand-primary);animation:QEP_spin .8s linear infinite;flex:none;}
+@keyframes QEP_spin{to{transform:rotate(360deg);}}
+.QEP_bootNumbers{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums;}
+.QEP_bootPct{font-size:19px;font-weight:650;}
+.QEP_bootElapsed{font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+.QEP_barBoot{height:9px;border-radius:5px;}
+.QEP_barFillBoot{background:linear-gradient(90deg,var(--dsw-alias-brand-primary),#7c5cd6);border-radius:5px;
+  transition:width .55s cubic-bezier(.4,0,.2,1);position:relative;overflow:hidden;}
+.QEP_barFillBoot::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:QEP_sheen 1.6s infinite;}
+@keyframes QEP_sheen{0%{transform:translateX(-100%);}100%{transform:translateX(100%);}}
+.QEP_bootStage{font-size:12px;color:var(--dsw-alias-label-secondary);}
+.QEP_steps{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:5px 16px;margin-top:2px;}
+.QEP_step{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+.QEP_stepIcon{width:13px;height:13px;border-radius:50%;border:1px solid var(--dsw-alias-border-l2);
+  display:flex;align-items:center;justify-content:center;font-size:8px;flex:none;color:transparent;}
+.QEP_stepDone{color:var(--dsw-alias-label-primary);}
+.QEP_stepDone .QEP_stepIcon{background:var(--dsw-alias-state-success-primary);
+  border-color:var(--dsw-alias-state-success-primary);color:#fff;}
+.QEP_stepName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .QEP_table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums;}
 .QEP_table th{text-align:right;font-weight:600;color:var(--dsw-alias-label-secondary);padding:3px 6px;
   border-bottom:1px solid var(--dsw-alias-border-l1);white-space:nowrap;}

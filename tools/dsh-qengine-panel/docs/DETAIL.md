@@ -22,13 +22,46 @@ the two agree.
 | 状态 / State | stopped, starting, running, stopping or failed, with the API address, the model, the process id and the uptime; an engine that the plugin did not start is marked *external* |
 | 今日累计 / Today's totals | the requests and the errors, the prompt tokens, the cache hit rate, the prefill and the generated tokens, the images, the GPU energy and the global request count |
 | 吞吐速度 / Throughput | the prefill peak in a large number, the live rate, the 10 s average, the step time, the tokens per step and the record peak with the concurrency |
-| 缓存命中来源 / Cache sources | a ring of the four sources (live, archive, other slot, missed) and the cached tokens |
+| 缓存命中来源 / Cache sources | the hit rate in a large number, one bar split into the four sources (live, archive, other slot, missed), a legend with the count and the share of each, and the cached and the prompt tokens |
 | 主机内存分解 / Host memory | the used and the available memory as bars, the n-gram table, the KV in RAM, the expert weights, the engine buffers, the reserve and the memory pressure |
 | 引擎内部状态 / Engine internals | the seats, the KV pool, the longest context, the context limit, the conversations, the decode and the sequence steps, the image tokens, the paused slots, the evictions, the archive version, the KV archive, the read bandwidth and the active sessions |
 | GPU 状态 / GPU | the utilization, the VRAM, the temperature, the power and the clock as bars, the free VRAM and the read bandwidth |
 | 近 14 天 / Last 14 days | one row per day: the requests, the cache hit rate, the generated tokens, the decode average and peak and the prefill peak |
 | 最近请求 / Last requests | the last eight requests: the time, the source, the prompt tokens, the hit rate, the generated tokens with the rate, and the status |
 | 引擎日志 / Log | the tail of the engine's output |
+
+## The startup
+
+While the engine loads, the metric cards are hidden and a **startup card** takes their
+place: a progress bar, the elapsed and the expected time, the stage the engine is on,
+and the sixteen stages as a checklist that fills in as the engine reports them.
+
+The stages come from the engine's own output. The plugin watches the lines the engine
+prints and marks the stages it has passed:
+
+| | |
+|---|---|
+| 服务器启动 | the server starts |
+| 识别模型与引擎 | the model and the engine family are read |
+| 准备视觉编码器 | the vision tower is prepared |
+| 映射张量权重 | the tensors are mapped |
+| 规划主机内存预算 | the host memory budget is planned |
+| 规划专家分层 | the expert tiers are planned |
+| 测量主机到显卡带宽 | the host-to-card bandwidth is measured |
+| 识别显卡与算力 | the cards are read |
+| 选择并行模式 | the parallel mode is chosen |
+| 规划 KV 缓存与显存 | the KV cache and the VRAM are planned |
+| 加载专家分组 | the expert groups are loaded |
+| 加载权重到显存 | the weights go into the VRAM |
+| 权重就绪 | the weights are ready |
+| 映射 n-gram 表 | the n-gram table is mapped |
+| 回收暂存页缓存 | the page cache is paged out |
+| 引擎就绪 | the engine is ready |
+
+The bar advances with the clock as well: the expected time comes from the launcher's
+timing file (`launcher_timing.json`, the median of the samples it kept), so the bar
+moves at the speed this machine really takes, and a stage that printed pulls it
+forward.
 
 The page reads the Host's JSON once every two seconds. It is a React component in the
 page's own slot: it uses the Harness theme tokens, so it follows the light and the dark
