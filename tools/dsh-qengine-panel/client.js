@@ -5,6 +5,12 @@
  * the row opens the page, the page shows the engine's live state and its
  * metrics, and it carries the start / stop / restart controls.
  *
+ * The page mirrors the desktop launcher's panel: today's totals, the speeds
+ * (the peak and the live rate), the cache hit rate and its sources, the host
+ * memory split, the engine's internals, the GPU, the last 14 days and the
+ * last requests. It is a React component in the page's own slot, so it uses
+ * the Harness theme tokens and follows the light and the dark theme.
+ *
  * The panel reads the Host's JSON over the same origin the page was served
  * from, so it inherits the page's authentication and needs no token of its
  * own.
@@ -35,29 +41,88 @@ window.__ModuleLoader__.load({
       stateRunning: '运行中',
       stateStopping: '停止中',
       stateFailed: '启动失败',
+      external: '由外部启动（桌面启动器）',
       api: '接口',
       model: '模型',
       pid: '进程',
       uptime: '运行时长',
       error: '错误',
-      prefill: '峰值速度',
-      decode: 'Decode 速度',
-      prefillAvg: '实时速度',
-      decodeAvg: '10 秒均值',
+      today: '今日累计',
+      requests: '请求 / 错误',
+      prompt: 'Prompt tokens',
       cacheHit: '缓存命中率',
-      tokens: 'Token',
-      requests: '请求',
-      vram: '显存',
-      kv: 'KV 池',
-      slots: '座位',
-      today: '本次会话',
-      global: '累计',
+      prefill: 'Prefill tokens',
+      gen: '生成 tokens',
+      images: '图片 / image token',
+      energy: 'GPU 能耗',
+      speed: '吞吐速度',
+      prefillPeak: 'Prefill 峰值',
+      decodePeak: 'Decode 峰值',
+      live: '实时',
+      avg10: '10 秒均值',
+      avg60: '60 秒均值',
+      stepMs: '单步耗时',
+      perStep: '每步 token',
+      recordPeak: '记录峰值 / 最大并发',
+      sources: '缓存命中来源',
+      liveHit: '显存命中',
+      archiveHit: '归档回源',
+      otherSlot: '其他座位',
+      miss: '未命中',
+      hitTokens: '缓存 token',
+      memory: '主机内存分解',
+      used: '已用',
+      available: '可用',
+      internals: '引擎内部状态',
+      gpu: 'GPU 状态',
       util: '利用率',
-      temperature: '温度',
+      vram: '显存占用',
+      temp: '核心温度',
       power: '功耗',
+      clock: '核心频率',
+      vramTotal: '显存总量 / 剩余',
+      bandwidth: '引擎读取带宽',
+      days: '近 14 天',
+      day: '日期',
+      errors: '错误',
+      cache: '缓存',
+      hit: '命中',
+      decodeAvg: '解码均速',
+      decodePeak2: '解码峰速',
+      prefillAvg: '预填充均速',
+      recent: '最近请求',
+      time: '时间',
+      source: '来源',
+      gen2: '生成',
+      status: '状态',
       log: '引擎日志',
+      slots: '座位',
+      poolTokens: 'KV 池 token',
+      longestContext: '最长上下文',
+      contextLimit: '上下文上限',
+      conversations: '会话数',
+      decodeSteps: '解码步',
+      seqSteps: '序列步',
+      imageTokens: '图片 token',
+      paused: '调度暂停',
+      evictions: '丢弃事件',
+      archiveVersion: '归档版本',
+      archiveGb: 'KV 归档',
+      readBandwidth: '读带宽',
+      activeSessions: '活跃会话',
+      dynamic: '动态',
+      concurrent: '并发',
+      global: '全局请求',
+      reserve: '预留',
+      ngramTable: 'n-gram 表',
+      kvRam: 'KV 内存',
+      expertWeights: '专家权重',
+      engineBuffers: '引擎缓冲',
+      memoryPressure: '内存压力',
       logEmpty: '（暂无输出）',
-      refreshing: '每 2 秒刷新',
+      refreshing: '每 2 秒刷新 · 单次请求',
+      noHistory: '（没有历史记录）',
+      noRequests: '（还没有请求）',
     }
     const en = {
       nav: 'Local model',
@@ -72,29 +137,88 @@ window.__ModuleLoader__.load({
       stateRunning: 'Running',
       stateStopping: 'Stopping',
       stateFailed: 'Failed',
+      external: 'started outside the plugin (the desktop launcher)',
       api: 'API',
       model: 'Model',
       pid: 'Process',
       uptime: 'Uptime',
       error: 'Error',
-      prefill: 'Peak speed',
-      decode: 'Decode speed',
-      prefillAvg: 'Live speed',
-      decodeAvg: '10 s average',
+      today: "Today's totals",
+      requests: 'Requests / errors',
+      prompt: 'Prompt tokens',
       cacheHit: 'Cache hit rate',
-      tokens: 'Tokens',
-      requests: 'Requests',
-      vram: 'VRAM',
-      kv: 'KV pool',
-      slots: 'Seats',
-      today: 'This session',
-      global: 'Total',
+      prefill: 'Prefill tokens',
+      gen: 'Generated tokens',
+      images: 'Images / image tokens',
+      energy: 'GPU energy',
+      speed: 'Throughput',
+      prefillPeak: 'Prefill peak',
+      decodePeak: 'Decode peak',
+      live: 'Live',
+      avg10: '10 s average',
+      avg60: '60 s average',
+      stepMs: 'Step time',
+      perStep: 'Tokens per step',
+      recordPeak: 'Record peak / max agents',
+      sources: 'Cache hit sources',
+      liveHit: 'Live',
+      archiveHit: 'Archive',
+      otherSlot: 'Other slot',
+      miss: 'Missed',
+      hitTokens: 'Cached tokens',
+      memory: 'Host memory',
+      used: 'Used',
+      available: 'Available',
+      internals: 'Engine internals',
+      gpu: 'GPU',
       util: 'Utilization',
-      temperature: 'Temperature',
+      vram: 'VRAM',
+      temp: 'Temperature',
       power: 'Power',
+      clock: 'Clock',
+      vramTotal: 'VRAM total / free',
+      bandwidth: 'Read bandwidth',
+      days: 'Last 14 days',
+      day: 'Date',
+      errors: 'Errors',
+      cache: 'Cache',
+      hit: 'Hit',
+      decodeAvg: 'Decode avg',
+      decodePeak2: 'Decode peak',
+      prefillAvg: 'Prefill avg',
+      recent: 'Last requests',
+      time: 'Time',
+      source: 'Source',
+      gen2: 'Generated',
+      status: 'Status',
       log: 'Engine log',
+      slots: 'Slots',
+      poolTokens: 'KV pool tokens',
+      longestContext: 'Longest context',
+      contextLimit: 'Context limit',
+      conversations: 'Conversations',
+      decodeSteps: 'Decode steps',
+      seqSteps: 'Sequence steps',
+      imageTokens: 'Image tokens',
+      paused: 'Paused slots',
+      evictions: 'Evictions',
+      archiveVersion: 'Archive version',
+      archiveGb: 'KV archive',
+      readBandwidth: 'Read bandwidth',
+      activeSessions: 'Active sessions',
+      dynamic: 'dynamic',
+      concurrent: 'agents',
+      global: 'Global requests',
+      reserve: 'Reserve',
+      ngramTable: 'n-gram table',
+      kvRam: 'KV in RAM',
+      expertWeights: 'Expert weights',
+      engineBuffers: 'Engine buffers',
+      memoryPressure: 'Memory pressure',
       logEmpty: '(no output yet)',
-      refreshing: 'refreshes every 2 s',
+      refreshing: 'refreshes every 2 s · one request',
+      noHistory: '(no history)',
+      noRequests: '(no requests yet)',
     }
 
     /** Build a URL under the directory the host serves the UI from. */
@@ -143,13 +267,68 @@ window.__ModuleLoader__.load({
       return Math.round(value).toLocaleString('en-US')
     }
 
-    /**
-     * One fact: a label on the left and its value on the right.
-     */
+    /** Format a fraction as a percentage. */
+    function humanPercent(value, digits = 1) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+      return `${(value * 100).toFixed(digits)}%`
+    }
+
+    /** Format a timestamp as `HH:MM:SS`. */
+    function humanTime(seconds) {
+      if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '—'
+      const date = new Date(seconds * 1000)
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+    }
+
+    /** One fact: a label on the left and its value on the right. */
     function Fact({ label, value, title }) {
       return h(React.Fragment, null,
         h('dt', null, label),
         h('dd', { title }, value))
+    }
+
+    /**
+     * A card: a caption, a big value and an optional note.
+     *
+     * The children come as the rest arguments, so a card is written as
+     * `Card({ title }, first, second)` and the children keep their order.
+     *
+     * @param props - The card's title and class name.
+     * @param children - The card's content.
+     * @returns The card element.
+     */
+    function Card({ title, className }, ...children) {
+      return h('div', { className: `QEP_card${className ? ' ' + className : ''}` },
+        title ? h('div', { className: 'QEP_cardTitle' }, title) : null,
+        ...children)
+    }
+
+    /**
+     * A labelled row of the facts list.
+     *
+     * @param props - Unused; kept so a facts list reads like a card.
+     * @param children - The facts, each a `Fact`.
+     * @returns The list element.
+     */
+    function Facts(props, ...children) {
+      return h('dl', { className: 'QEP_facts' }, ...children)
+    }
+
+    /**
+     * A horizontal bar with a caption and a value.
+     */
+    function Bar({ label, value, text, tone }) {
+      const pct = Math.max(0, Math.min(100, value))
+      return h('div', { className: 'QEP_barRow' },
+        h('div', { className: 'QEP_barHead' },
+          h('span', null, label),
+          h('span', { className: 'QEP_barValue' }, text)),
+        h('div', { className: 'QEP_bar' },
+          h('div', {
+            className: `QEP_barFill${tone ? ' QEP_toneBg_' + tone : ''}`,
+            style: { width: `${pct}%` },
+          })))
     }
 
     /**
@@ -194,6 +373,7 @@ window.__ModuleLoader__.load({
       const state = status?.state ?? 'stopped'
       const stats = status?.stats ?? null
       const running = state === 'running'
+      const external = status?.external === true
       const stateLabel = {
         stopped: t('stateStopped'),
         starting: t('stateStarting'),
@@ -203,8 +383,7 @@ window.__ModuleLoader__.load({
       }[state] ?? state
       const stateTone = running ? 'ok' : state === 'failed' ? 'error' : state === 'stopped' ? 'idle' : 'warn'
 
-      // The engine's own /api/stats shape: the session counters, the engine
-      // internals, the GPU row and the live rates.
+      // The engine's own /api/stats shape.
       const session = stats && typeof stats.session === 'object' ? stats.session : null
       const global = stats && typeof stats.global === 'object' ? stats.global : null
       const engine = stats && typeof stats.engine === 'object' ? stats.engine : null
@@ -212,14 +391,49 @@ window.__ModuleLoader__.load({
       const rate = stats && typeof stats.rate === 'object' ? stats.rate : null
       const gpus = Array.isArray(stats?.gpus) ? stats.gpus : []
       const gpu = gpus[0] ?? null
+      const hostMem = stats && typeof stats.host_memory === 'object' ? stats.host_memory : null
+      const recent = Array.isArray(stats?.recent) ? stats.recent : []
+      const days = Array.isArray(status?.days) ? status.days : []
+      const cacheSrc = session?.cache_src && typeof session.cache_src === 'object' ? session.cache_src : null
 
       const promptTokens = session?.prompt_tokens ?? 0
-      const hitRate = promptTokens > 0 ? (session?.cached_tokens ?? 0) / promptTokens : null
+      const cachedTokens = session?.cached_tokens ?? 0
+      const hitRate = promptTokens > 0 ? cachedTokens / promptTokens : null
       const vramUsed = gpu ? (gpu.mem_total - gpu.mem) / 1e9 : null
       const vramTotal = gpu ? gpu.mem_total / 1e9 : null
+      const vramFree = gpu ? gpu.mem / 1e9 : null
+      const modelName = status?.model ? String(status.model).split(/[\\/]/).pop() : null
+
+      // The cache hit sources, as a share of the total.
+      const srcTotal = cacheSrc
+        ? Object.values(cacheSrc).reduce((sum, value) => sum + (typeof value === 'number' ? value : 0), 0)
+        : 0
+      const srcShare = (key) => (srcTotal > 0 ? (cacheSrc?.[key] ?? 0) / srcTotal : 0)
 
       const logLines = Array.isArray(status?.log) ? status.log : []
-      const modelName = status?.model ? String(status.model).split(/[\\/]/).pop() : null
+
+      // The engine's internals: the pairs the panel shows.
+      const slots = Array.isArray(engine?.slots) ? engine.slots : []
+      const conversations = Array.isArray(engine?.conversations) ? engine.conversations : []
+      const slotActive = engine?.slots_dynamic?.active ?? slots.filter((s) => s.active).length
+      const slotMax = engine?.slots_dynamic?.max ?? 2
+
+      const internals = running ? [
+        [t('slots'), `${slotActive} / ${slotMax}${engine?.slots_dynamic?.dynamic ? ` (${t('dynamic')})` : ''}`],
+        [t('poolTokens'), humanNumber(engine?.pool_tokens)],
+        [t('longestContext'), humanNumber(records?.longest_context)],
+        [t('contextLimit'), humanNumber(engine?.max_context)],
+        [t('conversations'), humanNumber(conversations.length)],
+        [t('decodeSteps'), humanNumber(session?.steps)],
+        [t('seqSteps'), humanNumber(session?.seq_steps)],
+        [t('imageTokens'), humanNumber(session?.image_tokens)],
+        [t('paused'), humanNumber(engine?.paused)],
+        [t('evictions'), humanNumber(engine?.events?.evict)],
+        [t('archiveVersion'), humanNumber(engine?.events?.grow)],
+        [t('archiveGb'), hostMem?.archive_gb ? `${hostMem.archive_gb} GB` : '—'],
+        [t('readBandwidth'), engine?.read_tok_s ? `${humanNumber(engine.read_tok_s)} tok/s` : '—'],
+        [t('activeSessions'), humanNumber(stats?.agents?.sessions?.filter((s) => s.main).length)],
+      ] : []
 
       return h('div', { className: 'QEP_page' },
         h('header', { className: 'QEP_header' },
@@ -249,64 +463,145 @@ window.__ModuleLoader__.load({
         failure ? h('div', { className: 'QEP_alert' }, failure) : null,
         status?.error ? h('div', { className: 'QEP_alert' }, String(status.error)) : null,
 
+        // ── the state and today's totals
         h('div', { className: 'QEP_row' },
-          h('div', { className: 'QEP_card' },
-            h('div', { className: 'QEP_cardTitle' }, t('state')),
+          Card({ title: t('state'), className: 'QEP_cardState' },
             h('div', { className: `QEP_state QEP_tone_${stateTone}` }, stateLabel),
-            h('dl', { className: 'QEP_facts' },
+            external ? h('div', { className: 'QEP_note' }, t('external')) : null,
+            Facts({},
               Fact({ label: t('api'), value: status ? `${status.host}:${status.port}` : '—' }),
               Fact({ label: t('model'), value: modelName ?? '—', title: status?.model ?? '' }),
-              Fact({ label: t('pid'), value: status?.pid ? String(status.pid) : '—' }),
+              Fact({ label: t('pid'), value: status?.pid ? String(status.pid) : (status?.externalPid ? String(status.externalPid) : '—') }),
               Fact({ label: t('uptime'), value: humanSeconds(session?.uptime_s) }))),
 
-          h('div', { className: 'QEP_card' },
-            h('div', { className: 'QEP_cardTitle' }, t('prefill')),
+          Card({ title: t('today') },
+            Facts({},
+              Fact({ label: t('requests'), value: `${humanNumber(session?.requests)} / ${humanNumber(session?.errors)}` }),
+              Fact({ label: t('prompt'), value: humanNumber(promptTokens) }),
+              Fact({ label: t('cacheHit'), value: humanPercent(hitRate) }),
+              Fact({ label: t('prefill'), value: humanNumber(session?.prefill_tokens) }),
+              Fact({ label: t('gen'), value: humanNumber(session?.gen_tokens) }),
+              Fact({ label: t('images'), value: `${humanNumber(session?.images)} / ${humanNumber(session?.image_tokens)}` }),
+              Fact({ label: t('energy'), value: session ? `${(session.energy_j / 3.6e6).toFixed(3)} kWh` : '—' }),
+              Fact({ label: t('global'), value: global ? `${humanNumber(global.requests)} req` : '—' }))),
+
+          Card({ title: t('speed') },
+            h('div', { className: 'QEP_cardTitle' }, t('prefillPeak')),
             h('div', { className: 'QEP_big' },
               humanNumber(records?.peak_tok_s),
               h('span', { className: 'QEP_bigUnit' }, 'tok/s')),
             h('div', { className: 'QEP_sub' },
-              `${t('prefillAvg')}: ${humanNumber(rate?.tok_s_1)} tok/s`),
-            h('div', { className: 'QEP_cardTitle' }, t('decode')),
-            h('div', { className: 'QEP_big QEP_bigAlt' },
-              humanNumber(rate?.tok_s_60),
-              h('span', { className: 'QEP_bigUnit' }, 'tok/s')),
-            h('div', { className: 'QEP_sub' },
-              `${t('decodeAvg')}: ${humanNumber(rate?.tok_s_10)} tok/s`)),
+              `${t('live')}: ${humanNumber(rate?.tok_s_1)} · ${t('avg10')}: ${humanNumber(rate?.tok_s_10)}`),
+            Facts({},
+              Fact({ label: t('stepMs'), value: rate?.step_ms ? `${rate.step_ms.toFixed(2)} ms` : '—' }),
+              Fact({ label: t('perStep'), value: rate?.tokens_per_step ? `${rate.tokens_per_step.toFixed(2)} tok/step` : '—' }),
+              Fact({ label: t('recordPeak'), value: `${humanNumber(records?.peak_tok_s)} tok/s · ${humanNumber(records?.max_agents)} 并发` })))),
 
-          h('div', { className: 'QEP_card' },
-            h('div', { className: 'QEP_cardTitle' }, t('cacheHit')),
-            h('div', { className: 'QEP_big' },
-              hitRate === null ? '—' : (hitRate * 100).toFixed(1),
-              h('span', { className: 'QEP_bigUnit' }, '%')),
-            h('dl', { className: 'QEP_facts' },
-              Fact({ label: t('tokens'), value: humanNumber(promptTokens) }),
-              Fact({ label: t('requests'), value: humanNumber(session?.requests) }),
-              Fact({ label: t('kv'), value: engine?.pool_tokens ? humanNumber(engine.pool_tokens) : '—' }),
-              Fact({ label: t('slots'), value: engine?.slots_dynamic?.active ?? '—' })))),
-
+        // ── the cache sources and the host memory
         h('div', { className: 'QEP_row' },
-          h('div', { className: 'QEP_card' },
-            h('div', { className: 'QEP_cardTitle' }, t('vram')),
-            h('div', { className: 'QEP_bar' },
+          Card({ title: t('sources') },
+            h('div', { className: 'QEP_donut' },
               h('div', {
-                className: 'QEP_barFill',
+                className: 'QEP_donutRing',
                 style: {
-                  width: `${Math.max(0, Math.min(100, ((vramUsed ?? 0) / Math.max(0.1, vramTotal ?? 1)) * 100))}%`,
+                  background: `conic-gradient(var(--dsw-alias-brand-primary) 0 ${(srcShare('live') * 100).toFixed(1)}%,`
+                    + `var(--dsw-alias-state-warn-primary) ${(srcShare('live') * 100).toFixed(1)}% ${((srcShare('live') + srcShare('archive')) * 100).toFixed(1)}%,`
+                    + `var(--dsw-alias-state-info-primary, #3b82f6) ${((srcShare('live') + srcShare('archive')) * 100).toFixed(1)}% ${((srcShare('live') + srcShare('archive') + srcShare('other slot')) * 100).toFixed(1)}%,`
+                    + `var(--dsw-alias-border-l2) ${((srcShare('live') + srcShare('archive') + srcShare('other slot')) * 100).toFixed(1)}% 100%)`,
                 },
-              })),
-            h('div', { className: 'QEP_sub' },
-              vramUsed === null ? '—' : `${vramUsed.toFixed(1)} / ${(vramTotal ?? 0).toFixed(1)} GB`),
-            h('dl', { className: 'QEP_facts' },
-              Fact({ label: t('util'), value: gpu ? `${gpu.util}%` : '—' }),
-              Fact({ label: t('temperature'), value: gpu ? `${gpu.temp} °C` : '—' }),
-              Fact({ label: t('power'), value: gpu ? `${gpu.power.toFixed(0)} W` : '—' }),
-              Fact({ label: t('today'), value: session ? `${humanNumber(session.gen_tokens)} gen` : '—' }),
-              Fact({ label: t('global'), value: global ? `${humanNumber(global.requests)} req` : '—' }))),
+              },
+                h('div', { className: 'QEP_donutHole' },
+                  h('span', { className: 'QEP_donutValue' }, srcTotal > 0 ? `${((srcShare('live')) * 100).toFixed(0)}%` : '—')),
+                  h('span', { className: 'QEP_donutLabel' }, 'live'))),
+            Facts({},
+              Fact({ label: t('liveHit'), value: `${humanNumber(cacheSrc?.live ?? 0)} (${humanPercent(srcShare('live'), 0)})` }),
+              Fact({ label: t('archiveHit'), value: `${humanNumber(cacheSrc?.archive ?? 0)} (${humanPercent(srcShare('archive'), 0)})` }),
+              Fact({ label: t('otherSlot'), value: `${humanNumber(cacheSrc?.['other slot'] ?? 0)} (${humanPercent(srcShare('other slot'), 0)})` }),
+              Fact({ label: t('miss'), value: `${humanNumber(cacheSrc?.none ?? 0)} (${humanPercent(srcShare('none'), 0)})` }),
+              Fact({ label: t('hitTokens'), value: humanNumber(cachedTokens) }))),
 
-          h('div', { className: 'QEP_card QEP_cardLog' },
-            h('div', { className: 'QEP_cardTitle' }, t('log')),
-            h('pre', { className: 'QEP_log' },
-              logLines.length ? logLines.join('\n') : t('logEmpty')))),
+          Card({ title: t('memory') },
+            Bar({
+              label: t('used'),
+              value: hostMem ? (hostMem.mem_total_gb - hostMem.mem_available_gb) / hostMem.mem_total_gb * 100 : 0,
+              text: hostMem ? `${(hostMem.mem_total_gb - hostMem.mem_available_gb).toFixed(1)} / ${hostMem.mem_total_gb.toFixed(1)} GB` : '—',
+            }),
+            Bar({
+              label: t('available'),
+              value: hostMem ? hostMem.mem_available_gb / hostMem.mem_total_gb * 100 : 0,
+              text: hostMem ? `${hostMem.mem_available_gb.toFixed(1)} GB` : '—',
+              tone: 'ok',
+            }),
+            Facts({},
+              Fact({ label: t('ngramTable'), value: hostMem ? `${hostMem.ngram_gb.toFixed(1)} GB` : '—' }),
+              Fact({ label: t('kvRam'), value: hostMem ? `${hostMem.kv_ram_gb.toFixed(2)} GB` : '—' }),
+              Fact({ label: t('expertWeights'), value: hostMem ? `${hostMem.experts_gb.toFixed(2)} GB` : '—' }),
+              Fact({ label: t('engineBuffers'), value: hostMem ? `${hostMem.engine_buffers_gb.toFixed(2)} GB` : '—' }),
+              Fact({ label: t('reserve'), value: hostMem ? `${hostMem.reserve_gb.toFixed(1)} GB` : '—' }),
+              hostMem?.reduced ? Fact({ label: t('memoryPressure'), value: hostMem.why ? hostMem.why.slice(0, 60) : 'reduced', title: hostMem.why }) : null))),
+
+        // ── the engine internals and the GPU
+        h('div', { className: 'QEP_row' },
+          Card({ title: t('internals') },
+            internals.length
+              ? Facts({}, internals.map(([label, value], index) => h(React.Fragment, { key: index },
+                  Fact({ label, value }))))
+              : h('div', { className: 'QEP_note' }, t('stateStopped'))),
+
+          Card({ title: t('gpu') },
+            gpu ? h(React.Fragment, null,
+              Bar({ label: t('util'), value: gpu.util, text: `${gpu.util}%` }),
+              Bar({ label: t('vram'), value: vramUsed !== null && vramTotal ? vramUsed / vramTotal * 100 : 0, text: vramUsed !== null ? `${vramUsed.toFixed(1)} / ${vramTotal.toFixed(1)} GB` : '—' }),
+              Bar({ label: t('temp'), value: gpu.temp, text: `${gpu.temp} °C`, tone: gpu.temp > 80 ? 'error' : gpu.temp > 70 ? 'warn' : 'ok' }),
+              Bar({ label: t('power'), value: gpu.limit ? gpu.power / gpu.limit * 100 : 0, text: `${gpu.power.toFixed(0)} / ${gpu.limit} W` }),
+              Facts({},
+                Fact({ label: t('clock'), value: `${gpu.clock} MHz` }),
+                Fact({ label: t('vramTotal'), value: vramFree !== null ? `${vramFree.toFixed(1)} GB 剩余` : '—' }),
+                Fact({ label: t('bandwidth'), value: engine?.read_tok_s ? `${humanNumber(engine.read_tok_s)} tok/s` : '—' })))
+              : h('div', { className: 'QEP_note' }, t('stateStopped')))),
+
+        // ── the last 14 days and the last requests
+        h('div', { className: 'QEP_row' },
+          Card({ title: t('days') },
+            days.length
+              ? h('table', { className: 'QEP_table' },
+                  h('thead', null, h('tr', null,
+                    h('th', null, t('day')), h('th', null, t('requests')), h('th', null, t('cache')),
+                    h('th', null, t('gen')), h('th', null, t('decodeAvg')), h('th', null, t('decodePeak2')),
+                    h('th', null, t('prefillAvg')))),
+                  h('tbody', null, days.map((day) => h('tr', { key: day.day },
+                    h('td', null, day.day.slice(5)),
+                    h('td', null, humanNumber(day.requests)),
+                    h('td', null, day.prompt_tokens > 0
+                      ? humanPercent((day.cached_tokens ?? 0) / day.prompt_tokens, 0)
+                      : '—'),
+                    h('td', null, humanNumber(day.gen_tokens)),
+                    h('td', null, day.decode_s > 0 ? `${(day.gen_tokens / day.decode_s).toFixed(1)}` : '—'),
+                    h('td', null, day.max_decode_tok_s ? humanNumber(day.max_decode_tok_s) : '—'),
+                    h('td', null, day.max_prefill_tok_s ? humanNumber(day.max_prefill_tok_s) : '—')))))
+              : h('div', { className: 'QEP_note' }, t('noHistory'))),
+
+          Card({ title: t('recent') },
+            recent.length
+              ? h('table', { className: 'QEP_table' },
+                  h('thead', null, h('tr', null,
+                    h('th', null, t('time')), h('th', null, t('source')), h('th', null, t('prompt')),
+                    h('th', null, t('hit')), h('th', null, t('gen2')), h('th', null, t('status')))),
+                  h('tbody', null, recent.slice(-8).reverse().map((row, index) => h('tr', { key: index },
+                    h('td', null, humanTime(row.t)),
+                    h('td', null, row.label ?? '—'),
+                    h('td', null, humanNumber(row.prompt)),
+                    h('td', null, row.prompt > 0 ? humanPercent(row.cached / row.prompt, 0) : '—'),
+                    h('td', null, `${humanNumber(row.gen)} @ ${row.tps ? row.tps.toFixed(1) : '—'}`),
+                    h('td', null, row.error
+                      ? h('span', { className: 'QEP_tone_error' }, row.error)
+                      : h('span', { className: 'QEP_tone_ok' }, 'ok'))))))
+              : h('div', { className: 'QEP_note' }, t('noRequests')))),
+
+        // ── the engine log
+        Card({ title: t('log'), className: 'QEP_cardLog' },
+          h('pre', { className: 'QEP_log' },
+            logLines.length ? logLines.join('\n') : t('logEmpty'))),
 
         h('footer', { className: 'QEP_footer' }, t('refreshing')))
     }
@@ -336,14 +631,14 @@ window.__ModuleLoader__.load({
 
     /** The panel's styles, injected once and removed with the plugin. */
     const STYLE = `
-.QEP_page{display:flex;flex-direction:column;gap:16px;padding:24px 28px 32px;min-width:0;color:var(--dsw-alias-label-primary);}
+.QEP_page{display:flex;flex-direction:column;gap:14px;padding:20px 24px 28px;min-width:0;color:var(--dsw-alias-label-primary);}
 .QEP_header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;}
 .QEP_headerText{min-width:0;}
-.QEP_title{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.01em;}
-.QEP_subtitle{margin:4px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary);}
+.QEP_title{margin:0;font-size:19px;font-weight:600;letter-spacing:-0.01em;}
+.QEP_subtitle{margin:4px 0 0;font-size:12.5px;color:var(--dsw-alias-label-secondary);}
 .QEP_actions{display:flex;gap:8px;flex-shrink:0;}
 .QEP_button{appearance:none;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
-  color:var(--dsw-alias-label-primary);border-radius:8px;padding:7px 14px;font-size:13px;font-weight:500;
+  color:var(--dsw-alias-label-primary);border-radius:8px;padding:6px 13px;font-size:12.5px;font-weight:500;
   cursor:pointer;transition:background .12s ease,border-color .12s ease;}
 .QEP_button:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2);}
 .QEP_button:disabled{opacity:.45;cursor:not-allowed;}
@@ -351,29 +646,47 @@ window.__ModuleLoader__.load({
 .QEP_buttonPrimary:hover:not(:disabled){filter:brightness(1.06);}
 .QEP_alert{border:1px solid var(--dsw-alias-state-error-primary);background:color-mix(in srgb,
   var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary);
-  border-radius:8px;padding:10px 14px;font-size:13px;}
-.QEP_row{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;align-items:start;}
+  border-radius:8px;padding:9px 13px;font-size:12.5px;}
+.QEP_row{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start;}
 .QEP_card{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);
-  border-radius:12px;padding:16px 18px;min-width:0;display:flex;flex-direction:column;gap:8px;}
-.QEP_cardTitle{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  border-radius:12px;padding:14px 16px;min-width:0;display:flex;flex-direction:column;gap:9px;}
+.QEP_cardTitle{font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;
   color:var(--dsw-alias-label-secondary);}
-.QEP_state{font-size:22px;font-weight:600;}
-.QEP_big{font-size:30px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;}
-.QEP_bigAlt{color:var(--dsw-alias-brand-primary);}
-.QEP_bigUnit{font-size:13px;font-weight:500;margin-left:4px;color:var(--dsw-alias-label-secondary);}
-.QEP_sub{font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;}
-.QEP_facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:4px 0 0;font-size:12.5px;}
-.QEP_facts dt{color:var(--dsw-alias-label-secondary);}
+.QEP_state{font-size:21px;font-weight:600;}
+.QEP_big{font-size:27px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;}
+.QEP_bigUnit{font-size:12.5px;font-weight:500;margin-left:4px;color:var(--dsw-alias-label-secondary);}
+.QEP_sub{font-size:11.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;}
+.QEP_note{font-size:11.5px;color:var(--dsw-alias-label-secondary);line-height:1.5;}
+.QEP_facts{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:2px 0 0;font-size:12px;}
+.QEP_facts dt{color:var(--dsw-alias-label-secondary);white-space:nowrap;}
 .QEP_facts dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap;}
-.QEP_bar{height:8px;border-radius:4px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;}
-.QEP_barFill{height:100%;background:var(--dsw-alias-brand-primary);border-radius:4px;
-  transition:width .3s ease;}
-.QEP_cardLog{min-height:180px;}
-.QEP_log{margin:0;flex:1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
-  line-height:1.55;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary);
-  max-height:280px;overflow:auto;}
-.QEP_footer{font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+.QEP_barRow{display:flex;flex-direction:column;gap:4px;}
+.QEP_barHead{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+.QEP_barValue{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);}
+.QEP_bar{height:7px;border-radius:4px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;}
+.QEP_barFill{height:100%;background:var(--dsw-alias-brand-primary);border-radius:4px;transition:width .3s ease;}
+.QEP_toneBg_ok{background:var(--dsw-alias-state-success-primary);}
+.QEP_toneBg_warn{background:var(--dsw-alias-state-warn-primary);}
+.QEP_toneBg_error{background:var(--dsw-alias-state-error-primary);}
+.QEP_donut{display:flex;justify-content:center;padding:4px 0 8px;}
+.QEP_donutRing{width:104px;height:104px;border-radius:50%;display:flex;align-items:center;justify-content:center;}
+.QEP_donutHole{width:66px;height:66px;border-radius:50%;background:var(--dsw-alias-bg-layer-1);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;}
+.QEP_donutValue{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;}
+.QEP_donutLabel{font-size:10px;color:var(--dsw-alias-label-secondary);}
+.QEP_table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums;}
+.QEP_table th{text-align:right;font-weight:600;color:var(--dsw-alias-label-secondary);padding:3px 6px;
+  border-bottom:1px solid var(--dsw-alias-border-l1);white-space:nowrap;}
+.QEP_table th:first-child,.QEP_table td:first-child{text-align:left;}
+.QEP_table td{text-align:right;padding:3px 6px;white-space:nowrap;
+  border-bottom:1px solid var(--dsw-alias-border-l1);}
+.QEP_table tr:last-child td{border-bottom:none;}
+.QEP_cardLog{margin-top:2px;}
+.QEP_log{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;
+  line-height:1.5;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary);
+  max-height:220px;overflow:auto;}
+.QEP_footer{font-size:11px;color:var(--dsw-alias-label-secondary);}
 .QEP_tone_ok{color:var(--dsw-alias-state-success-primary);}
 .QEP_tone_warn{color:var(--dsw-alias-state-warn-primary);}
 .QEP_tone_error{color:var(--dsw-alias-state-error-primary);}

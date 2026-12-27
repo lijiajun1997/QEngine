@@ -12,7 +12,7 @@ its output, and it carries the **Start**, **Stop** and **Restart** controls.
 | | |
 |---|---|
 | the sidebar row | opens the panel page; the row's id is the page's key |
-| the page | the state, the speed, the cache hit rate, the VRAM, the GPU and the engine log |
+| the page | ten cards: the state, today's totals, the speed, the cache sources, the host memory, the engine internals, the GPU, the last 14 days, the last requests and the engine log |
 | the controls | start, stop, restart — the Host supervises the engine as a managed child process |
 | the agent tool | `qengine` with the actions `status`, `start`, `stop`, `restart` |
 
@@ -54,9 +54,14 @@ The supervisor:
 - **waits** for the engine's `/health` endpoint before it reports the engine as running
   (loading the model takes about 30 seconds);
 - **polls** the engine's `/api/stats` on its metrics port every `pollMs` milliseconds;
-- **reports** an engine that already listens on the port instead of starting a second
-  one;
-- **stops** the child with `SIGTERM` and `SIGKILL` after eight seconds.
+- **adopts** an engine that already listens on the port: the desktop launcher usually
+  starts the engine before the Harness does, so the panel finds it on its first read
+  and marks it as *external* instead of reporting a failure;
+- **stops** the child it started with `SIGTERM` and `SIGKILL` after eight seconds, and
+  an external engine through the process that owns the port (`netstat` finds the pid,
+  `taskkill` ends it with its children);
+- **notices** an engine that disappears: the poll falls back to the health endpoint and
+  the panel says *stopped* instead of showing the last numbers as if they were live.
 
 The agent tool and the panel's buttons call the same three methods, so their behaviour
 and their failures match.
@@ -102,5 +107,6 @@ package that moves between generations keeps its old module in the running proce
   plugin: the plugin only passes `env` through.
 - The panel's data comes from the engine's `/api/stats`. A field the engine does not
   publish is shown as `—`.
-- The plugin never stops an engine it did not start by itself: it reports the engine it
-  found and monitors it.
+- The panel's *last 14 days* view reads the launcher's `daily_stats.json`
+  (`E:\ai\daily_stats.json`). A missing file is not an error: the card says that there
+  is no history.

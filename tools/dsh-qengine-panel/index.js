@@ -13,7 +13,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { dirname } from 'node:path'
 
@@ -32,6 +32,7 @@ const DEFAULTS = {
   visionCpu: true,
   pollMs: 2000,
   readyTimeoutMs: 180000,
+  dailyStats: 'E:\\ai\\daily_stats.json',
   env: [
     'FLASH_MAX_SEQS=2',
     'FLASH_KV=ram',
@@ -98,6 +99,86 @@ function readHealth(host, port, timeoutMs) {
 }
 
 /**
+ * Find the process that listens on a port.
+ *
+ * The engine may have been started by the desktop launcher instead of this
+ * plugin; the panel still has to be able to stop it. `netstat -ano` names the
+ * process, and the read is a plain command with no side effect.
+ *
+ * @param port - The TCP port.
+ * @returns The process id, or null when no process listens on it.
+ */
+function findListenerPid(port) {
+  return new Promise((resolvePromise) => {
+    const child = spawn('netstat', ['-ano'], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+    })
+    let text = ''
+    child.stdout.on('data', (chunk) => { text += chunk })
+    child.on('error', () => resolvePromise(null))
+    child.on('close', () => {
+      for (const line of text.split(/\r?\n/)) {
+        const parts = line.trim().split(/\s+/)
+        // TCP  0.0.0.0:8080  0.0.0.0:0  LISTENING  12345
+        if (parts.length < 5) continue
+        if (!parts[1].endsWith(`:${port}`)) continue
+        if (!/LISTENING/i.test(parts[3])) continue
+        const pid = Number(parts[4])
+        if (Number.isInteger(pid) && pid > 0) { resolvePromise(pid); return }
+      }
+      resolvePromise(null)
+    })
+  })
+}
+
+/**
+ * Terminate a process and its children.
+ * @param pid - The process id.
+ * @returns Whether the command reported success.
+ */
+function killTree(pid) {
+  return new Promise((resolvePromise) => {
+    const child = spawn('taskkill', ['/F', '/T', '/PID', String(pid)], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    })
+    const chunks = []
+    child.stdout.on('data', (chunk) => chunks.push(chunk.toString()))
+    child.stderr.on('data', (chunk) => chunks.push(chunk.toString()))
+    child.on('error', () => resolvePromise(false))
+    child.on('close', (code) => resolvePromise(code === 0))
+  })
+}
+
+/**
+ * Read the launcher's daily totals.
+ *
+ * The desktop launcher accumulates the counters into a JSON file, one entry
+ * per day. The panel reads it for the "last 14 days" view. A missing file is
+ * not an error: the panel simply has no history.
+ *
+ * @param path - The daily file's path.
+ * @returns The days, oldest first.
+ */
+function readDailyStats(path) {
+  try {
+    if (!existsSync(path)) return []
+    const parsed = JSON.parse(readFileSync(path, 'utf8'))
+    if (!parsed || typeof parsed !== 'object') return []
+    return Object.entries(parsed)
+      .filter(([, value]) => value && typeof value === 'object')
+      .map(([day, value]) => ({ day, ...value }))
+      .sort((left, right) => left.day.localeCompare(right.day))
+      .slice(-14)
+  } catch {
+    return []
+  }
+}
+
+/**
  * The engine supervisor: one child process, its state, and the last metrics it published.
  */
 class EngineSupervisor {
@@ -119,6 +200,8 @@ class EngineSupervisor {
     this.timer = null
     /** The tail of the engine's output, newest last. */
     this.logLines = []
+    /** The process id of an engine this plugin did not start, or null. */
+    this.externalPid = null
   }
 
   /** The argv the engine runs with. */
@@ -139,6 +222,23 @@ class EngineSupervisor {
     return argv
   }
 
+  /**
+   * The state the panel and the tool read.
+   *
+   * The snapshot probes the engine's health endpoint when the supervisor
+   * does not know the state yet, so the panel shows the real state no matter
+   * when the plugin was loaded: an engine the desktop launcher started before
+   * the plugin is adopted on the first read.
+   *
+   * @returns The state.
+   */
+  async snapshotAsync() {
+    if (this.state === 'stopped' && !this.child && !this.stats) {
+      await this.adopt()
+    }
+    return this.snapshot()
+  }
+
   /** The state the panel and the tool read. */
   snapshot() {
     return {
@@ -146,12 +246,15 @@ class EngineSupervisor {
       error: this.error,
       startedAt: this.startedAt,
       pid: this.child?.pid ?? null,
+      externalPid: this.externalPid,
+      external: this.externalPid !== null && !this.child,
       host: this.config.host,
       port: this.config.port,
       metricsPort: this.config.metricsPort,
       model: this.config.model,
       log: this.logLines.slice(-40),
       stats: this.stats,
+      days: readDailyStats(this.config.dailyStats),
     }
   }
 
@@ -179,6 +282,25 @@ class EngineSupervisor {
   }
 
   /**
+   * Look for an engine on the port and adopt it.
+   *
+   * The engine is often started by the desktop launcher, not by this plugin.
+   * The panel then shows it as running (and marks it as external), so the
+   * user never sees an error for an engine that is already up.
+   *
+   * @returns Whether an engine was found.
+   */
+  async adopt() {
+    if (!(await this.alreadyRunning())) return false
+    this.externalPid = await findListenerPid(this.config.port)
+    this.state = 'running'
+    this.error = null
+    this.startedAt = null
+    this.beginPolling()
+    return true
+  }
+
+  /**
    * Start the engine.
    * @returns The state after the call.
    */
@@ -190,13 +312,8 @@ class EngineSupervisor {
       this.error = problem
       return this.snapshot()
     }
-    if (await this.alreadyRunning()) {
-      this.state = 'running'
-      this.error = 'an engine already listens on this port; it was not started again'
-      this.startedAt ??= Date.now()
-      this.beginPolling()
-      return this.snapshot()
-    }
+    // An engine that is already up is adopted, not reported as a failure.
+    if (await this.adopt()) return this.snapshot()
     this.state = 'starting'
     this.error = null
     this.startedAt = null
@@ -213,6 +330,7 @@ class EngineSupervisor {
         env,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8',
       })
     } catch (error) {
       this.state = 'failed'
@@ -260,10 +378,31 @@ class EngineSupervisor {
     return false
   }
 
-  /** Stop the engine. */
+  /**
+   * Stop the engine.
+   *
+   * An engine this plugin started is ended through its child handle. An engine
+   * that was already running (the desktop launcher starts one) is ended
+   * through the process that owns the port, so the panel can manage it too.
+   *
+   * @returns The state after the call.
+   */
   async stop() {
     if (!this.child) {
+      // Not ours: find the process on the port and end it.
+      const pid = this.externalPid ?? await findListenerPid(this.config.port)
+      if (pid !== null) {
+        this.state = 'stopping'
+        const killed = await killTree(pid)
+        if (!killed) {
+          this.state = 'failed'
+          this.error = `the engine (pid ${pid}) could not be stopped`
+          return this.snapshot()
+        }
+        this.externalPid = null
+      }
       this.state = 'stopped'
+      this.error = null
       this.stopPolling()
       return this.snapshot()
     }
@@ -277,16 +416,39 @@ class EngineSupervisor {
     if (!exited) child.kill('SIGKILL')
     this.child = null
     this.state = 'stopped'
+    this.error = null
     this.stopPolling()
     return this.snapshot()
   }
 
-  /** Start polling the engine's metrics. */
+  /**
+   * Start polling the engine's metrics.
+   *
+   * The poll also watches the engine's health: when the engine disappears the
+   * panel says so instead of showing the last numbers as if they were live.
+   */
   beginPolling() {
     if (this.timer) return
     const tick = async () => {
       const stats = await readJson(`http://${this.config.host}:${this.config.metricsPort}/api/stats`, 6000)
-      if (stats) this.stats = stats
+      if (stats) {
+        this.stats = stats
+        if (this.state !== 'running') {
+          // The engine came up on its own (the launcher, or a restart).
+          this.state = 'running'
+          this.error = null
+          this.externalPid = this.child ? null : await findListenerPid(this.config.port)
+        }
+        return
+      }
+      // No metrics: the engine is gone. Confirm with the health endpoint.
+      if (await this.alreadyRunning()) return
+      if (this.state === 'running') {
+        this.state = 'stopped'
+        this.error = null
+        this.externalPid = null
+        this.stats = null
+      }
     }
     tick()
     this.timer = setInterval(tick, this.config.pollMs)
@@ -314,12 +476,23 @@ export const inject = ['webServer', 'tools']
 export function apply(ctx) {
   const supervisor = new EngineSupervisor(ctx, DEFAULTS)
 
+  // The engine is often already running (the desktop launcher starts one).
+  // The plugin looks for it right away, so the panel shows the real state
+  // instead of waiting for the user to press Start.
+  ctx.effect(() => {
+    // The probe runs once, shortly after the plugin loads. It is not tied to
+    // the effect's lifetime: the effect only carries the timer handle.
+    const timer = setTimeout(() => { void supervisor.adopt() }, 300)
+    timer.unref?.()
+    return () => clearTimeout(timer)
+  }, 'dsh-qengine-panel: the first probe')
+
   // The panel's JSON: the state, and the metrics the engine published.
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/dsh-qengine/status',
     auth: 'required',
-    handler: (req, res, peer) => {
+    handler: async (req, res, peer) => {
       if (peer?.principal.kind !== 'owner') {
         res.writeHead(403, { 'cache-control': 'no-store' }).end('forbidden')
         return
@@ -328,7 +501,7 @@ export function apply(ctx) {
         res.writeHead(405, { allow: 'GET, HEAD' }).end()
         return
       }
-      json(res, 200, supervisor.snapshot())
+      json(res, 200, await supervisor.snapshotAsync())
     },
   }), 'dsh-qengine-panel: the status route')
 
@@ -398,7 +571,7 @@ export function apply(ctx) {
       if (action === 'stop') return await supervisor.stop()
       if (action === 'restart') { await supervisor.stop(); return await supervisor.start() }
       if (action === 'start') return await supervisor.start()
-      return supervisor.snapshot()
+      return await supervisor.snapshotAsync()
     },
   }), 'dsh-qengine-panel: the engine tool')
 

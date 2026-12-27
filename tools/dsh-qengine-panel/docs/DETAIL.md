@@ -13,13 +13,22 @@ The sidebar row and the page share one id: the row selects the page.
 
 ## The page
 
-| | |
+Ten cards, laid out in three rows of three and a full-width log. The numbers come from
+the engine's own `/api/stats`, the same source the desktop launcher's panel reads, so
+the two agree.
+
+| Card | |
 |---|---|
-| State | stopped, starting, running, stopping or failed, with the API address, the model, the process id and the uptime |
-| Speed | the peak token rate, the live rate and the 10 s and 60 s averages |
-| Cache | the cache hit rate of the session, the prompt tokens, the requests, the KV pool and the active seats |
-| VRAM | the used and the total VRAM as a bar, the utilization, the temperature and the power |
-| Log | the tail of the engine's output |
+| 状态 / State | stopped, starting, running, stopping or failed, with the API address, the model, the process id and the uptime; an engine that the plugin did not start is marked *external* |
+| 今日累计 / Today's totals | the requests and the errors, the prompt tokens, the cache hit rate, the prefill and the generated tokens, the images, the GPU energy and the global request count |
+| 吞吐速度 / Throughput | the prefill peak in a large number, the live rate, the 10 s average, the step time, the tokens per step and the record peak with the concurrency |
+| 缓存命中来源 / Cache sources | a ring of the four sources (live, archive, other slot, missed) and the cached tokens |
+| 主机内存分解 / Host memory | the used and the available memory as bars, the n-gram table, the KV in RAM, the expert weights, the engine buffers, the reserve and the memory pressure |
+| 引擎内部状态 / Engine internals | the seats, the KV pool, the longest context, the context limit, the conversations, the decode and the sequence steps, the image tokens, the paused slots, the evictions, the archive version, the KV archive, the read bandwidth and the active sessions |
+| GPU 状态 / GPU | the utilization, the VRAM, the temperature, the power and the clock as bars, the free VRAM and the read bandwidth |
+| 近 14 天 / Last 14 days | one row per day: the requests, the cache hit rate, the generated tokens, the decode average and peak and the prefill peak |
+| 最近请求 / Last requests | the last eight requests: the time, the source, the prompt tokens, the hit rate, the generated tokens with the rate, and the status |
+| 引擎日志 / Log | the tail of the engine's output |
 
 The page reads the Host's JSON once every two seconds. It is a React component in the
 page's own slot: it uses the Harness theme tokens, so it follows the light and the dark
@@ -31,10 +40,13 @@ theme, and it is disposed when the page closes.
 before it reports the engine as running. Loading the model takes about 30 seconds, so the
 button stays disabled while the engine is starting.
 
-**Stop** ends the child process. **Restart** stops it and starts it again.
+**Stop** ends the child process. **Restart** stops it and starts it again. An engine the
+plugin did not start is stopped through the process that owns the port, so the panel can
+manage the engine the desktop launcher started too.
 
 If an engine already listens on the configured port, the plugin does not start a second
-one: it reports that and monitors the running engine instead.
+one: it adopts the running engine and monitors it. The panel finds it on its first read,
+so the state is right even when the plugin loads after the engine.
 
 ## The agent tool
 

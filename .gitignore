@@ -27,3 +27,6 @@ __pycache__/
 *.sqlite
 *.ncu-rep
 bench/results/
+
+# the CUDA runtime the engine loads at runtime
+server/cudart64_*.dll
