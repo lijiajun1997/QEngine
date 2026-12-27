@@ -11,6 +11,7 @@
 #include "../../common/drafter_lookup.h"
 #include <cuda.h>
 #include <cudaTypedefs.h>
+#include "../../common/cuda_graph_compat.h"  // CUDA 12.x: the graph-node APIs keep their _v2 / _v3 suffix
 #include <cerrno>
 #include <atomic>
 #include <new>

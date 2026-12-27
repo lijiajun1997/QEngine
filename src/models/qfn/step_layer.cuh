@@ -1125,7 +1125,9 @@ void Worker::xpull(Xchg& x, int kind, int mr, size_t rowb, size_t per) {
     // kind 2 (indexer keys): flags only. Each row block of k_idx_select reads its peers' rows once (no redundant
     // host reads to save), but every block polled the host flag words: one serialized PCIe read per block and peer
     // (~0.64 ms per 512-row chunk, 3 cards without P2P); the rows stay in the host-mapped slot
-    if (static const bool io = env_int("QE_HOST_XPULL_IDX", 1); kind == 2 && !io) return;
+    // [cuda12-edg] a static local in an if-init statement trips the nvcc 12.9 front end (internal compiler error)
+    static const bool io = env_int("QE_HOST_XPULL_IDX", 1);
+    if (kind == 2 && !io) return;
     float* const d = hv ? (kind == 0 ? xqrecvdH_ : kind == 1 ? xrecvdH_ : nullptr)
                         : (kind == 0 ? xqrecvd_ : kind == 1 ? xrecvd_ : nullptr);
     unsigned* const f = hv ? (kind == 0 ? xqflagdH_ : kind == 1 ? xflagdH_ : xiflagdH_)
@@ -1839,4 +1841,3 @@ void Worker::ple(Layer& L, int pos, int m, const bf16* rows) {
     k_ple_conv<<<RW / 256, 256, 0, st_>>>(gv, gvn, L.ple_conv, L.ple_hist, L.ple_pend, posd_ + 1, R_, m, pf_);
     KCHK("k_ple_conv");
 }
-

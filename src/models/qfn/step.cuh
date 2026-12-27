@@ -915,8 +915,9 @@ void Worker::run_cached(std::map<long long, cudaGraphExec_t>& cache, long long k
     // replay of a captured multi-chunk batch (the 2nd prompt of the same length with an unstaged tail pass) hung on
     // both cards at the first partials exchange (WDDM: a copy behind one that waits on a spin never starts).
     // Same kernels in the same order as the eager runs. FLASH_WIN_PF_EAGER=0: graphs as before. Qwen4 keeps its graphs.
-    if (static const bool we = env_int("FLASH_WIN_PF_EAGER", 1) != 0;
-        we && comm_.xfer == kXferHost && p_.ngpu > 1 && (&cache == &pbgraphs_ || &cache == &pmgraphs_ || &cache == &pgraphs_)) {
+    // [cuda12-edg] a static local in an if-init statement trips the nvcc 12.9 front end (internal compiler error)
+    static const bool we = env_int("FLASH_WIN_PF_EAGER", 1) != 0;
+    if (we && comm_.xfer == kXferHost && p_.ngpu > 1 && (&cache == &pbgraphs_ || &cache == &pmgraphs_ || &cache == &pgraphs_)) {
         fn();
         xb_keep(false);
         return;
@@ -1059,4 +1060,3 @@ void Worker::prefill(const int* tokens, int pos, int m, const bf16* ple_rows, in
     use(dec_);
     prev_m_ = 0;  // prefill rows are committed already
 }
-
